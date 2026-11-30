@@ -32,6 +32,7 @@
 #include "PromServer.h"
 #include "wireless/BTScanner.h"
 #include "tplink/TPLinkScanner.h"
+#include "KasaSettings.h"
 #include "http_server.h"
 #include "GlycolLog.h"
 
@@ -173,6 +174,8 @@ void setup()
 
   extendedSettings.loadFromFilesystem();
   upstreamSettings.loadFromFilesystem();
+  kasaSettings.loadFromFilesystem();
+  kasaSettings.apply();
   display.init();
 
   // Initialize tempControl before bringing up WiFi. The HTTP server starts

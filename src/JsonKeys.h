@@ -158,6 +158,21 @@ constexpr auto firmwareTag = "fwTag";
 }; // namespace UpstreamSettingsKeys
 
 
+/**
+ * \brief Strings used for JSON keys
+ * \see KasaSettings
+ */
+namespace KasaSettingsKeys {
+constexpr auto username = "username";
+constexpr auto password = "password";
+constexpr auto hasPassword = "hasPassword";
+constexpr auto hashV1 = "hashV1";
+constexpr auto hashV2 = "hashV2";
+constexpr auto supported = "supported";
+constexpr auto devices = "devices";
+}; // namespace KasaSettingsKeys
+
+
 
 /**
  * \brief Strings used for JSON keys

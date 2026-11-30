@@ -15,7 +15,21 @@
 using namespace std;
 
 #define UDP_BROADCAST_ADDR  "255.255.255.255"
-#define UDP_TPLINK_PORT     9999
+
+// Discovery probe for devices running newer (authenticated) firmware. This is what python-kasa broadcasts: a 16 byte
+// "TDP" header, followed by a JSON payload carrying an RSA public key.
+//
+// The key is there for devices which encrypt part of their reply. We only use the part that isn't encrypted (which
+// is all we need to find plugs & learn how to talk to them), so this is a throwaway key that nobody has the other
+// half of - letting the whole packet, checksum included, be fixed ahead of time rather than generating a key on boot.
+static const char auth_discovery_probe[] =
+    "\x02\x00\x00\x01\x01\xe5\x11\x00\x72\xd9\x80\x64\x14\x7f\x7b\xbf"  // TDP header: version 2, opcode 1 (probe), payload length, flags, serial, CRC32
+    "{\"params\":{\"rsa_key\":\"-----BEGIN PUBLIC KEY-----\\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA"
+    "xEN01Da5SAiGkGVT5IqU\\n7ZySDrgZFu7ov+MdGdT5k2hQrYgj32Sws8vzHJdO6S09DYkh63SztnMBO3lHGnyh\\n7wIrT3QiY4"
+    "zUNnncVvfiN2qg8PIxY1flZGWS2U1+T5IHeA4DTmltgjjh2h0aRn3J\\nfVDaV3zM2IN+p1F9PEV3oKxVadCqxJJhIXbl9ihunMw"
+    "/oVOoL9n16AJa9WR4SQBI\\nJXJLptMtiEMZwkCwe1BbcCC8hTP+JdMFhpz/A631IV9Gu7vL1pyMPtv7Uy9MV3Gi\\nrU+ARp+Ip"
+    "PpJ0rlzz/YRdwOOBOwUjoKVtUJnkUemuExmcBkj4Na45N+SP7CfgvOU\\nDQIDAQAB\\n-----END PUBLIC KEY-----\\n\"}}";
+#define AUTH_DISCOVERY_PROBE_LEN (sizeof(auth_discovery_probe) - 1)  // Less the string's terminator
 
 
 
@@ -162,6 +176,18 @@ void TPLinkConnector::discover() {
     // Newer HS103s require the "short" discovery payload
     const std::string discover_payload = "{\"system\":{\"get_sysinfo\":{}}}";
     broadcast_payload(discover_payload, false);
+
+    // Devices running newer firmware ignore the above, and instead answer on a second port
+    if (_sock_fd >= 0) {
+        struct sockaddr_in dest;
+        memset(&dest, 0, sizeof(dest));
+        dest.sin_family = AF_INET;
+        dest.sin_port = htons(UDP_TPLINK_AUTH_PORT);
+        dest.sin_addr.s_addr = INADDR_BROADCAST;
+
+        lwip_sendto(_sock_fd, auth_discovery_probe, AUTH_DISCOVERY_PROBE_LEN,
+                    0, (struct sockaddr *)&dest, sizeof(dest));
+    }
     return;
 }
 
@@ -196,7 +222,18 @@ std::string TPLinkConnector::receive_udp() {
 }
 
 std::string TPLinkConnector::receive_udp(uint32_t *udp_ip) {
-    if (_sock_fd < 0) return "";
+    std::string packet;
+    uint16_t udp_port = 0;
+
+    if (!receive_raw(packet, udp_ip, &udp_port))
+        return "";
+
+    return decrypt(packet);
+}
+
+bool TPLinkConnector::receive_raw(std::string &packet, uint32_t *udp_ip, uint16_t *udp_port) {
+    packet.clear();
+    if (_sock_fd < 0) return false;
 
     char incomingPacket[4096];
     struct sockaddr_in src;
@@ -205,19 +242,17 @@ std::string TPLinkConnector::receive_udp(uint32_t *udp_ip) {
     int len = lwip_recvfrom(_sock_fd, incomingPacket, sizeof(incomingPacket) - 1,
                             0, (struct sockaddr *)&src, &src_len);
 
-    if (len <= 0) {
-        vTaskDelay(pdMS_TO_TICKS(1));
-        return "";
-    }
-
-    incomingPacket[len] = 0;
-    std::string packet_cppstr(incomingPacket, len);
-    packet_cppstr = decrypt(packet_cppstr);
-
     vTaskDelay(pdMS_TO_TICKS(1));
+
+    if (len <= 0)
+        return false;
+
+    packet.assign(incomingPacket, len);
 
     if (udp_ip != nullptr)
         *udp_ip = src.sin_addr.s_addr;  // network-order uint32_t
+    if (udp_port != nullptr)
+        *udp_port = ntohs(src.sin_port);
 
-    return packet_cppstr;
+    return true;
 }

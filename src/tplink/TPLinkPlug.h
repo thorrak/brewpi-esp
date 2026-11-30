@@ -2,8 +2,15 @@
 #define TPLINK_KASA_TPLINKPLUG_H
 
 #include <stdint.h>
+#include <string>
 #include "TPLinkDevice.h"
 
+
+// How we talk to a given plug
+enum class TPLinkTransport : uint8_t {
+    LEGACY_XOR = 0, // Original protocol: unauthenticated, "XOR" obfuscated commands over UDP port 9999
+    KLAP = 1        // Newer firmware: authenticated & encrypted commands over HTTP (see TPLinkKlapManager)
+};
 
 class TPLinkPlug : public TPLinkDevice {
 
@@ -23,6 +30,12 @@ public:
     void clear_countdown();
 
     char child_id[3];
+
+    TPLinkTransport transport = TPLinkTransport::LEGACY_XOR;
+    uint64_t last_legacy_response_at = 0;  // When (in ms since boot) this plug last answered the legacy protocol
+
+private:
+    std::string build_command(const char *body);
 
 };
 

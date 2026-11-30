@@ -17,6 +17,27 @@ When setting up a pin, make sure that the device is off when you expect it to be
 
 Kasa WiFi Switches are "smart" plugs which allow for your cooling/heating source to be plugged into a WiFi-enabled device that can then be toggled over your network. BrewPi-ESP detects these devices when connected to the same WiFi network, and can control them without using TP Link's cloud. Initial connection of these devices to the internet (along with initial setup) is completed in the Kasa smart phone app -- once complete, these devices should be detected by BrewPi-ESP.
 
+#### Kasa switches that require an account
+
+Older Kasa switches accept commands from anything on your network. Newer hardware and firmware - for example the EP25 (hardware v2.6), KP125M, EP40M, and HS100 UK (hardware v4.1) - only accept commands from apps that can sign in with the TP-Link (Kasa) account that the switch was set up with. BrewPi-ESP detects both kinds automatically, but for the newer kind you will need to enter your account on the controller:
+
+1. Open the controller's web interface, and go to **Settings**
+2. Under **Kasa Account**, enter the email address and password of the TP-Link account you used in the Kasa app, and save
+
+Switches that need an account are listed there along with whether or not the controller was able to sign in to them. Once it has, they appear in the device list and are set up the same way as any other Kasa switch.
+
+Signing in happens directly between the controller and the switch on your local network - TP-Link's cloud is not involved, and the controller does not keep your password (only a code derived from it, which is all that the switches require).
+
+:::{note}
+Kasa firmware has used several different security schemes over time, not all of which are supported:
+
+* **KLAP** (the most common) is supported
+* **AES**, which was only used by early firmware for some of these devices, is not. Updating the switch's firmware in the Kasa app moves it to KLAP.
+* **TPAP**, used by the very latest firmware for some devices, is not currently supported. If the Kasa app offers a "Third-Party Compatibility" setting for the switch, enabling it may allow the switch to be used.
+
+The **Kasa Account** section of the settings page shows which scheme each switch uses.
+:::
+
 
 ## Temperature Sensors
 
