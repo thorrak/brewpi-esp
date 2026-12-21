@@ -335,7 +335,7 @@ void TempControl::updateState(){
     ControlContext controlCtx = makeControlContext();
 
     // ===== GLYCOL MODE STATE MACHINE =====
-    // Uses selectable cooling (see docs/GLYCOL_COOLING_SELECTION.md)
+    // Uses selectable cooling (see docs/GLYCOL_COOLING.md)
     if(useGlycolBeerMode(cs) && !stayIdle) {
         GlycolMode::Context glycolCtx(controlCtx, glycolConfig, glycolRuntime, extendedSettings.glycolCoolingAlgorithm);
         GlycolMode::updateState(glycolCtx);
@@ -953,7 +953,7 @@ void MinTimes::toJson(JsonDocument &doc) {
 
 // ============================================================================
 // GLYCOL MODE: Selectable cooling runtime
-// See docs/GLYCOL_COOLING_SELECTION.md for design documentation
+// See docs/GLYCOL_COOLING.md for design documentation
 // ============================================================================
 
 

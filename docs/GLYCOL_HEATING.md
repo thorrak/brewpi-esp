@@ -1,8 +1,8 @@
 # Glycol Heating Control
 
-Glycol beer control combines the existing predictive cooling algorithm with
+Glycol beer control combines a selectable cooling algorithm with
 beer-temperature PID heating. Cooling is described in
-[GLYCOL_COOLING_ALGORITHM.md](GLYCOL_COOLING_ALGORITHM.md). The implementation is in
+[Glycol cooling algorithms](GLYCOL_COOLING.md). The implementation is in
 `GlycolMode.cpp`; ordinary chamber control remains in `ChamberMode.cpp`.
 
 ## Activation and configuration
@@ -56,9 +56,10 @@ a positive output, and a positive `pidMaxHeat`.
 
 Heating starts when fast-filtered beer temperature is at or below
 `setpoint - trigger_margin`. It ends when temperature reaches the setpoint or
-demand disappears. Heating takes priority over a predictive cooling request while
-below this heating threshold. Cooling cannot start until `MIN_SWITCH_TIME` has
-elapsed after the last heating output.
+demand disappears. Heating can start only while glycol cooling is idle; it does
+not interrupt a cooling run or the observation that follows one. While heating,
+the cooling algorithm is inhibited. Cooling cannot start until `MIN_SWITCH_TIME`
+has elapsed after the last heating output.
 
 A heating window converts output to a relay ON duration:
 
@@ -99,14 +100,14 @@ Turning control off, losing a required sensor, or changing control mode clears
 heating demand, the integral and the duty window. Output-off timestamps remain
 available so restarting control still observes the protection delays.
 
-## Diagnostics and validation status
+## Diagnostics and testing
 
 With `ENABLE_GLYCOL_LOGGING`, heating transitions are included in
 `/glycol_log.csv`. Rotation retains the previous file at
 `/glycol_log.archived.csv`; each file rotates after approximately 30 KB. Clearing
 the glycol log clears both files. Archive failures leave the active log intact.
 
-The integration has not been validated with physical sensors, heater relays, or a
-glycol pump. No automated regression tests were added, as requested. Compilation
-and inspection cannot establish thermal performance or suitable heater tuning
-for a particular fermenter.
+Heating interlocks and heating/cooling handoffs are exercised by the host-side
+`tests/predictive_coast_integration` suite (run via `python3 tests/run_native.py`).
+These tests do not establish thermal performance or suitable heater tuning for a
+particular fermenter.

@@ -10,7 +10,8 @@ This project ports the BrewPi firmware to the ESP8266, ESP32, and ESP32-S2 contr
 
 ### Documentation:
 * [Contribute a glycol water test](docs/GLYCOL_DATA_COLLECTION.md)
-* [Selecting the glycol cooling algorithm](docs/GLYCOL_COOLING_SELECTION.md)
+* [Glycol cooling algorithms](docs/GLYCOL_COOLING.md)
+* [Glycol heating](docs/GLYCOL_HEATING.md)
 * [Selecting your Hardware](docs/source/Selecting%20an%20ESP%20Board.md)  
 * [Building a "Solder Free" BrewPi](docs/source/Solder%20Free%20BrewPi.md)  
 * [Installing the Firmware](docs/source/Installing%20the%20Firmware.md)

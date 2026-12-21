@@ -45,7 +45,7 @@ struct ControlContext;
  */
 
 // ===== GLYCOL MODE: Selectable cooling / time-proportional heating =====
-// See docs/GLYCOL_COOLING_SELECTION.md for the cooling algorithm selection.
+// See docs/GLYCOL_COOLING.md for the cooling algorithm selection.
 
 /**
  * Runtime states used for glycol control and diagnostics.
