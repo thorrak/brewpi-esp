@@ -37,7 +37,7 @@ dependencies:
       type: service
     version: 1.1.2
   h2zero/esp-nimble-cpp:
-    component_hash: 720050476f7fb47bd0aa08a94642fd09a50536391d60081858702a789405d76f
+    component_hash: 82c026539b4704ac691265542a71681af46f1d9d94439a8ad5edbc82d48c7692
     dependencies:
     - name: espressif/esp_hosted
       registry_url: https://components.espressif.com
@@ -59,7 +59,7 @@ dependencies:
     source:
       registry_url: https://components.espressif.com/
       type: service
-    version: 2.5.0
+    version: 2.6.0
   idf:
     source:
       type: idf
@@ -75,7 +75,7 @@ dependencies:
       type: service
     version: 1.22.3
   thorrak/esp_wifi_config:
-    component_hash: cf22f60150b8a6b2e7b5bbb7dca61602d5dbe910861f1606dd86268ac5a6565c
+    component_hash: dbbfe811e2c533c82fccc04ff64cb597fa5462dbb6b5331914198c62503eae63
     dependencies:
     - name: espressif/network_provisioning
       registry_url: https://components.espressif.com
@@ -94,8 +94,9 @@ dependencies:
     - esp32s2
     - esp32s3
     - esp32c3
+    - esp32c5
     - esp32c6
-    version: 0.4.1
+    version: 0.5.0
 direct_dependencies:
 - espressif/ds18b20
 - espressif/mdns
@@ -104,6 +105,6 @@ direct_dependencies:
 - idf
 - joltwallet/littlefs
 - thorrak/esp_wifi_config
-manifest_hash: f9cd5e393970f504c3fe058cc0da6f5a518f8ee2080fa25bc007d444a2790a42
+manifest_hash: 981cc72d786946e1f15440b4b20263490481510f14e39e5710c4de9222634b45
 target: esp32
 version: 2.0.0
