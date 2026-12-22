@@ -75,7 +75,7 @@ dependencies:
       type: service
     version: 1.22.3
   thorrak/esp_wifi_config:
-    component_hash: dbbfe811e2c533c82fccc04ff64cb597fa5462dbb6b5331914198c62503eae63
+    component_hash: 59a343eeeef26ab456910e91495b18b2679fe21b7a5a47e9b3f83782087a95e8
     dependencies:
     - name: espressif/network_provisioning
       registry_url: https://components.espressif.com
@@ -96,7 +96,7 @@ dependencies:
     - esp32c3
     - esp32c5
     - esp32c6
-    version: 0.5.0
+    version: 0.5.1
 direct_dependencies:
 - espressif/ds18b20
 - espressif/mdns
@@ -105,6 +105,6 @@ direct_dependencies:
 - idf
 - joltwallet/littlefs
 - thorrak/esp_wifi_config
-manifest_hash: 981cc72d786946e1f15440b4b20263490481510f14e39e5710c4de9222634b45
+manifest_hash: c17938973f54bae0bb883c8ed313ac8c1e20318edc58c578e9db8831e3ca7bde
 target: esp32
 version: 2.0.0
