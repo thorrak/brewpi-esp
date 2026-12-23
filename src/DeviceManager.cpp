@@ -18,6 +18,7 @@
  * along with BrewPi.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <cmath>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
@@ -505,7 +506,14 @@ DeviceDefinition DeviceManager::readJsonIntoDeviceDef(const JsonDocument& doc) {
 	if(doc[DeviceDefinitionKeys::calibrateadjust].is<double>()) {
 		dev.calibrationAdjust = calibrationFromDisplay(doc[DeviceDefinitionKeys::calibrateadjust].as<double>(), tempControl.cc.tempFormat);
 	} else if(doc[DeviceDefinitionKeys::calibrateadjust].is<const char *>()) {
-		dev.calibrationAdjust = calibrationFromDisplay(strtod(doc[DeviceDefinitionKeys::calibrateadjust].as<const char *>(), nullptr), tempControl.cc.tempFormat);
+		const char* text = doc[DeviceDefinitionKeys::calibrateadjust].as<const char *>();
+		char* end;
+		const double offset = strtod(text, &end);
+		if (*text != '\0' && (end == text || *end != '\0' || !std::isfinite(offset))) {
+			Log.warning("Ignoring device: calibration is not a number.\r\n");
+			return DeviceDefinition();	// Has no slot, so updateDeviceDefinition() does nothing with it
+		}
+		dev.calibrationAdjust = calibrationFromDisplay(offset, tempControl.cc.tempFormat);
 	}
 
 	// dev.id defaults to -1, so if this fails, the device won't get processed by deviceManager.updateDeviceDefinition

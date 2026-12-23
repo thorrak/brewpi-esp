@@ -171,6 +171,20 @@ static void rejects_device_updates_with_a_bad_address() {
     assert(read_file(2).find(probe) != std::string::npos);
 }
 
+static void rejects_device_updates_with_a_bad_calibration() {
+    erase();
+    update(onewire(2, DEVICE_CHAMBER_TEMP, probe, R"(,"j":"-1.5")"));
+    assert(eepromManager.fetchDevice(2).hw.calibration == -24);
+    for (const char* bad : {"None", "nan", "inf", "1,5", "1.5 C", "-", " "})
+        update(onewire(2, DEVICE_CHAMBER_TEMP, probe, std::string(R"(,"j":")") + bad + "\""));
+    assert(eepromManager.fetchDevice(2).hw.calibration == -24);
+    // The controller pads this text with spaces when it reports it. Some clients send no text at all for no offset.
+    update(onewire(2, DEVICE_CHAMBER_TEMP, probe, R"(,"j":" 0.500")"));
+    assert(eepromManager.fetchDevice(2).hw.calibration == 8);
+    update(onewire(2, DEVICE_CHAMBER_TEMP, probe, R"(,"j":"")"));
+    assert(eepromManager.fetchDevice(2).hw.calibration == 0);
+}
+
 static void accepts_the_addresses_other_hardware_sends() {
     erase();
     // Pins have no address, but a client may send an empty or all-zero one.
@@ -593,10 +607,15 @@ static void entered_calibration_is_rounded_to_the_nearest_step(char unit) {
         const double possible = std::min(std::max(entered, -128 * per_step), 127 * per_step);
         assert(std::fabs(applied - possible) <= per_step / 2 + 1e-9);
     }
-    for (const char* text : {"\"\"", "\"abc\"", "\"nan\"", "null"})
-        assert(DeviceManager::readJsonIntoDeviceDef(parse(onewire(2, 5, probe, std::string(",\"j\":") + text))).calibrationAdjust == 0);
+    for (const char* text : {"\"\"", "null"}) {
+        const auto device = DeviceManager::readJsonIntoDeviceDef(parse(onewire(2, 5, probe, std::string(",\"j\":") + text)));
+        assert(device.id == 2 && device.calibrationAdjust == 0);
+    }
+    // Text that is not a number refuses the whole update.
+    for (const char* text : {"\"abc\"", "\"nan\"", "\"-inf\""})
+        assert(DeviceManager::readJsonIntoDeviceDef(parse(onewire(2, 5, probe, std::string(",\"j\":") + text))).id == -1);
     assert(DeviceManager::readJsonIntoDeviceDef(parse(onewire(2, 5, probe, ",\"j\":1e300"))).calibrationAdjust == 127);
-    assert(DeviceManager::readJsonIntoDeviceDef(parse(onewire(2, 5, probe, ",\"j\":\"-inf\""))).calibrationAdjust == -128);
+    assert(DeviceManager::readJsonIntoDeviceDef(parse(onewire(2, 5, probe, ",\"j\":\"-1e300\""))).calibrationAdjust == -128);
 }
 
 static void calibration_does_not_drift() {
@@ -679,6 +698,7 @@ static void output_is_replaced_before_it_is_deleted() {
 int main() {
     parses_only_whole_addresses();
     rejects_device_updates_with_a_bad_address();
+    rejects_device_updates_with_a_bad_calibration();
     accepts_the_addresses_other_hardware_sends();
     ignores_saved_devices_with_a_bad_address();
     std::cout << "Device addresses passed\n";
