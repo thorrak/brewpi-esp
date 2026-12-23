@@ -134,6 +134,80 @@ static void test_profile_does_not_push_status_continuously() {
     assert(count("PUT", "/status/") == 1);
 }
 
+// --- Reply bodies -------------------------------------------------------------
+
+static std::string devices_reply(int count) {
+    std::string devices = "[";
+    for (int i = 0; i < count; i++)
+        devices += std::string(i ? "," : "") + R"({"i":)" + std::to_string(i) +
+            R"(,"c":1,"b":1,"f":5,"h":2,"p":25,"x":false,"a":"28FF641F0016034F","j":" 0.000"})";
+    return devices + "]";
+}
+
+// Fermentrack sends every device in one reply, which can be longer than 2 KiB.
+static void test_long_config_is_applied_whole() {
+    for (Reply::Framing framing : {Reply::ContentLength, Reply::Chunked}) {
+        Fermentrack server;
+        boot(server);
+        server.devices = devices_reply(40);
+        server.config_reply = [framing](Reply& reply) {
+            assert(reply.body.size() > 3000 && reply.body.size() < 16384);
+            reply.framing = framing;
+        };
+        server.flags["updated_devices"] = true;
+        run_for(60);
+        assert(deviceManager.updated.size() == 40);
+        assert(!server.flags["updated_devices"]);
+    }
+}
+
+// Nothing is used from a reply the device could not take in whole, and it is asked for again later.
+static void check_reply_is_refused(const std::function<void(Reply&)>& damage, size_t largest_block = SIZE_MAX) {
+    Fermentrack server;
+    boot(server);
+    server.devices = devices_reply(40);
+    server.config_reply = damage;
+    server.flags["updated_devices"] = server.flags["updated_cc"] = true;
+    FakeHeap::largest = largest_block;
+    run_for(300);
+    assert(deviceManager.updated.empty());
+    assert(tempControl.cc.Kp == stringToFixedPoint("5.0"));
+    assert(server.flags["updated_devices"] && server.flags["updated_cc"]);
+    assert(count("GET", "/fullconfig/") >= 5);
+    assert(count("GET", "/fullconfig/") <= 16);
+    assert(count("PUT", "/status/") >= 10);
+    assert(FakeHeap::biggest_request <= 16385);
+    server.config_reply = nullptr;
+    FakeHeap::largest = SIZE_MAX;
+    run_for(35);
+    assert(deviceManager.updated.size() == 40);
+    assert(!server.flags["updated_devices"] && !server.flags["updated_cc"]);
+}
+
+static void test_oversized_reply_is_refused() {
+    for (Reply::Framing framing : {Reply::ContentLength, Reply::Chunked})
+        check_reply_is_refused([framing](Reply& reply) {
+            reply.framing = framing;
+            // Everything needed comes first, so cutting it off could still look usable
+            reply.body += std::string(20000, ' ');
+        });
+}
+
+static void test_reply_without_memory_is_refused() {
+    for (Reply::Framing framing : {Reply::ContentLength, Reply::Chunked})
+        check_reply_is_refused([framing](Reply& reply) { reply.framing = framing; }, 2048);
+}
+
+static void test_cut_off_reply_is_refused() {
+    for (Reply::Framing framing : {Reply::ContentLength, Reply::Chunked})
+        check_reply_is_refused([framing](Reply& reply) {
+            reply.framing = framing;
+            reply.body += "  ";
+            reply.delivered = reply.body.size() - 1;
+        });
+    check_reply_is_refused([](Reply& reply) { reply.framing = Reply::UntilClose; });
+}
+
 int main(int argc, char** argv) {
     const struct { const char* name; void (*run)(); } tests[] = {
 #define TEST(name) {#name, name}
@@ -144,6 +218,10 @@ int main(int argc, char** argv) {
         TEST(test_single_failure_is_retried_within_seconds),
         TEST(test_backoff_across_millisecond_rollover),
         TEST(test_profile_does_not_push_status_continuously),
+        TEST(test_long_config_is_applied_whole),
+        TEST(test_oversized_reply_is_refused),
+        TEST(test_reply_without_memory_is_refused),
+        TEST(test_cut_off_reply_is_refused),
     };
     for (const auto& test : tests) {
         if (argc > 1 && !strstr(test.name, argv[1])) continue; // Run one test by part of its name

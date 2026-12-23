@@ -169,7 +169,7 @@ bool restHandler::fetch_and_apply_config() {
 
     std::string payload;
     char url[256] = "";
-    std::string response;
+    HttpResponse response;
 
     // We can't retrieve config if we're not registered
     if(upstreamSettings.isRegistered() == false) {
@@ -191,7 +191,7 @@ bool restHandler::fetch_and_apply_config() {
 
     {
         JsonDocument doc;
-        DeserializationError error = deserializeJson(doc, response);
+        DeserializationError error = deserializeJson(doc, response.c_str(), response.size());
 
         if(error) {
             Log.warning("deserializeJson() failed: %s\r\n", error.c_str());

@@ -25,21 +25,12 @@
 #endif
 
 
-// Context for capturing HTTP response body via esp_http_client event handler
-struct HttpResponseCtx {
-    char* buffer;
-    size_t buffer_size;
-    size_t bytes_received;
-};
-
 static esp_err_t http_event_handler(esp_http_client_event_t *evt) {
-    HttpResponseCtx* ctx = (HttpResponseCtx*)evt->user_data;
-    if (evt->event_id == HTTP_EVENT_ON_DATA && ctx && ctx->buffer) {
-        size_t space = ctx->buffer_size - ctx->bytes_received - 1;
-        size_t copy = (evt->data_len < space) ? evt->data_len : space;
-        memcpy(ctx->buffer + ctx->bytes_received, evt->data, copy);
-        ctx->bytes_received += copy;
-        ctx->buffer[ctx->bytes_received] = '\0';
+    HttpResponse *response = (HttpResponse *)evt->user_data;
+    if (evt->event_id == HTTP_EVENT_HEADERS_SENT) {
+        response->clear();  // A redirect sends a second request. Only the last reply counts.
+    } else if (evt->event_id == HTTP_EVENT_ON_DATA) {
+        response->append(evt->data, evt->data_len, esp_http_client_get_content_length(evt->client));
     }
     return ESP_OK;
 }
@@ -175,11 +166,11 @@ void restHandler::process() {
 }
 
 sendResult restHandler::send_json_str(std::string &payload, const char *url, httpMethod method) {
-    std::string response;
+    HttpResponse response;
     return send_json_str(payload, url, response, method);
 }
 
-sendResult restHandler::send_json_str(std::string &payload, const char *url, std::string &response, httpMethod method) {
+sendResult restHandler::send_json_str(std::string &payload, const char *url, HttpResponse &response, httpMethod method) {
     char userAgent[128];
     sendResult result;
 
@@ -196,11 +187,6 @@ sendResult restHandler::send_json_str(std::string &payload, const char *url, std
 
     vTaskDelay(pdMS_TO_TICKS(1));  // Yield before we lock up the radio
 
-    // Buffer for capturing the HTTP response body
-    static constexpr size_t RESPONSE_BUF_SIZE = 2048;
-    char response_buf[RESPONSE_BUF_SIZE];
-    HttpResponseCtx response_ctx = { response_buf, RESPONSE_BUF_SIZE, 0 };
-
     // Map our internal httpMethod enum to esp_http_client method
     esp_http_client_method_t esp_method;
     switch (method) {
@@ -216,7 +202,7 @@ sendResult restHandler::send_json_str(std::string &payload, const char *url, std
     config.url = url;
     config.method = esp_method;
     config.event_handler = http_event_handler;
-    config.user_data = &response_ctx;
+    config.user_data = &response;
     config.timeout_ms = 6000;
     config.disable_auto_redirect = false;
 
@@ -238,11 +224,17 @@ sendResult restHandler::send_json_str(std::string &payload, const char *url, std
     if (err == ESP_OK) {
         server_replied = true;
         int status_code = esp_http_client_get_status_code(client);
-        response.assign(response_buf, response_ctx.bytes_received);
 
-        if (status_code < 200 || status_code > 204) {
+        if (response.dropped()) {
+            Log.error("send_json_str: No room for the reply, or it is over %d bytes\r\n", (int)HttpResponse::MAX_SIZE);
+            result = sendResult::failure;
+        } else if (status_code != 204 && !esp_http_client_is_complete_data_received(client)) {
+            Log.error("send_json_str: The reply was cut off\r\n");
+            response.clear();
+            result = sendResult::failure;
+        } else if (status_code < 200 || status_code > 204) {
             Log.error("send_json_str: Send failed (%d). Response:\r\n%s\r\n",
-                status_code, response_buf);
+                status_code, response.c_str());
             result = sendResult::failure;
         } else {
             Log.info("send_json_str: success!\r\n");
@@ -250,6 +242,7 @@ sendResult restHandler::send_json_str(std::string &payload, const char *url, std
         }
     } else {
         Log.error("send_json_str: HTTP request failed: %s\r\n", esp_err_to_name(err));
+        response.clear();
         result = sendResult::failure;
     }
 
@@ -390,7 +383,7 @@ bool restHandler::configured_for_fermentrack_rest() {
 bool restHandler::register_device() {
     char url[256] = "";
     std::string payload;
-    std::string response;
+    HttpResponse response;
 
     last_register_attempt_ms = rest_millis();
     force_register_attempt = false;
@@ -429,7 +422,7 @@ bool restHandler::register_device() {
 
     {
         JsonDocument doc;
-        deserializeJson(doc, response);
+        deserializeJson(doc, response.c_str(), response.size());
 
 
         // response = {'success': True, 
@@ -474,7 +467,7 @@ bool restHandler::register_device() {
 bool restHandler::send_status() {
     std::string payload;
     char url[256] = "";
-    std::string response;
+    HttpResponse response;
 
     last_status_send_ms = rest_millis();
     force_status_send = false;
@@ -519,7 +512,10 @@ bool restHandler::send_status() {
     // Check if we have any messages pending on the server, and set the flag if so
     {
         JsonDocument doc;
-        deserializeJson(doc, response);
+        if(deserializeJson(doc, response.c_str(), response.size())) {
+            Log.warning("send_status: Unable to read the reply.\r\n");
+            return false;
+        }
 
         if(doc["has_messages"].is<bool>() && doc["has_messages"].as<bool>()) {
             bool has_messages = doc["has_messages"].as<bool>();
@@ -577,7 +573,7 @@ bool restHandler::send_status() {
 bool restHandler::get_messages(bool override=false) {
     std::string payload;
     char url[256] = "";
-    std::string response;
+    HttpResponse response;
 
     // Only retrieve if we're being forced (via override) or if there are messages on the server
     if(!messages_pending_on_server && !override)
@@ -607,10 +603,10 @@ bool restHandler::get_messages(bool override=false) {
     // Parse any messages that are on the server
     {
         JsonDocument doc;
-        deserializeJson(doc, response);
+        DeserializationError error = deserializeJson(doc, response.c_str(), response.size());
 
         // Process any flags on the server
-        if(doc[RestMessagesKeys::messages].is<JsonObject>()) {
+        if(!error && doc[RestMessagesKeys::messages].is<JsonObject>()) {
             if(doc[RestMessagesKeys::messages][RestMessagesKeys::updated_cs].is<bool>())
                 messages.updated_cs = doc[RestMessagesKeys::messages][RestMessagesKeys::updated_cs].as<bool>();
             if(doc[RestMessagesKeys::messages][RestMessagesKeys::updated_cc].is<bool>())
@@ -647,7 +643,7 @@ bool restHandler::get_messages(bool override=false) {
 bool restHandler::set_message_processed(const char* message_type_key) {
     std::string payload;
     char url[256] = "";
-    std::string response;
+    HttpResponse response;
 
     // We can't delete messages if we're not registered
     if(upstreamSettings.isRegistered() == false)

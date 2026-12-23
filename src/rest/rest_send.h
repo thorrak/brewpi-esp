@@ -8,6 +8,8 @@
 #include <string>
 #include <ArduinoJson.hpp>
 
+#include "http_response.h"
+
 
 #define FULL_CONFIG_PUSH_DELAY      (5 * 60)        // 5 minute delay on pushing a "full config" to the endpoint
 // TODO - Make LCD_PUSH_DELAY configurable
@@ -181,7 +183,7 @@ private:
     bool get_url(char *url, size_t size, const char *path);
     bool get_url(char *url, size_t size, const char *path, const char *device_id, const char *api_key);
     sendResult send_json_str(std::string &payload, const char *url, httpMethod method);
-    sendResult send_json_str(std::string &payload, const char *url, std::string &response, httpMethod method);
+    sendResult send_json_str(std::string &payload, const char *url, HttpResponse &response, httpMethod method);
     void get_useragent(char *ua, size_t size);
 
 };
