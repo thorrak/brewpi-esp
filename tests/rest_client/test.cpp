@@ -385,6 +385,28 @@ static void test_default_resets_run_once() {
     assert(tempControl.cc.Kp == stringToFixedPoint("9.0"));
 }
 
+// A restart after a default reset must not bring the old values back.
+static void test_default_resets_are_saved() {
+    Fermentrack server;
+    boot(server);
+    tempControl.cc.Kp = stringToFixedPoint("9.0");
+    tempControl.cc.beerFastFilter = 6;
+    TempControl::storeConstants();
+    tempControl.cs.mode = Modes::fridgeConstant;
+    tempControl.cs.fridgeSetting = stringToTemp("40.0");
+    TempControl::storeSettings();
+    TempControl::initFilters();
+    server.flags["default_cc"] = server.flags["default_cs"] = true;
+    run_for(60);
+    assert(!server.flags["default_cc"] && !server.flags["default_cs"]);
+    assert(tempControl.beerSensor->fast == ControlConstants().beerFastFilter);
+    tempControl.cc.loadFromFilesystem();
+    tempControl.cs.loadFromFilesystem();
+    assert(tempControl.cc.Kp == stringToFixedPoint("5.0"));
+    assert(tempControl.cc.beerFastFilter == ControlConstants().beerFastFilter);
+    assert(tempControl.cs.mode == Modes::off);
+}
+
 static void test_filters_are_kept() {
     Fermentrack server;
     boot(server);
@@ -472,6 +494,7 @@ int main(int argc, char** argv) {
         TEST(test_wifi_reset_waits_for_its_acknowledgement),
         TEST(test_factory_reset_runs_once),
         TEST(test_default_resets_run_once),
+        TEST(test_default_resets_are_saved),
         TEST(test_filters_are_kept),
         TEST(test_registration_reports_why_it_failed),
         TEST(test_unusable_registration_reply_is_an_endpoint_error),

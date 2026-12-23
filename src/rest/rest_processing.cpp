@@ -128,7 +128,7 @@ bool restHandler::restart_device() {
 
 bool restHandler::default_cc() {
     Log.infoln("Message received: default_cc");
-    TempControl::loadDefaultConstants();
+    TempControl::resetConstantsToDefaults();
     // Cancel pending cc update
     messages.updated_cc = false;
     pending_acks.updated_cc = true;
@@ -138,7 +138,7 @@ bool restHandler::default_cc() {
 
 bool restHandler::default_cs() {
     Log.infoln("Message received: default_cs");
-    TempControl::loadDefaultSettings();
+    TempControl::resetSettingsToDefaults();
     // Cancel pending cs update
     messages.updated_cs = false;
     pending_acks.updated_cs = true;
