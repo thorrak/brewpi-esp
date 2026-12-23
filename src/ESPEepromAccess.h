@@ -48,7 +48,15 @@ static inline bool fs_remove(const char* path) {
 static inline FILE* fs_open(const char* path, const char* mode) {
     char fullpath[288];
     snprintf(fullpath, sizeof(fullpath), "%s%s", FS_PREFIX, path);
-    return fopen(fullpath, mode);
+    FILE* file = fopen(fullpath, mode);
+    // LittleFS reports its 4 KiB erase block as st_blksize, so newlib would
+    // otherwise malloc a 4 KiB stdio buffer for every open file. That needs a
+    // contiguous 4 KiB block on a heap that may be fragmented, and the files
+    // here are small or already buffered by their callers. LittleFS keeps its
+    // own per-file cache underneath.
+    if (file)
+        setvbuf(file, nullptr, _IOFBF, 256);
+    return file;
 }
 
 

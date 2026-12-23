@@ -9,6 +9,7 @@
 #include "WaterTestCore.h"
 #include "WaterTestControllerSnapshot.h"
 #include "WaterTestProtocol.h"
+#include "WaterTestReserve.h"
 #include "WaterTestStorage.h"
 #include "WaterTestTransport.h"
 #include "WaterTestUpload.h"
@@ -71,17 +72,49 @@ constexpr uint64_t uploaderRetryUs = 30000000;
 Cache cache[Config::EepromFormat::MAX_DEVICES];
 Program program;
 Role recordedRole = Role::Complete;
+// Memory a test needs hours after it starts is taken at start, while the heap
+// is healthy. Field tests failed 1.5 and 4 hours in, once BLE scanning and web
+// traffic had fragmented the heap: neither the ~6 KiB controller nor the 1 KiB
+// JSON pool pages of a controller checkpoint could be allocated any more.
+// The finish document needs no reserve: finishRun releases the 16 KiB history
+// before building it.
+// The controller lives in controllerStorage; the deleter only ends its lifetime.
 struct TestControllerDeleter {
   void operator()(GlycolCooling::Controller *controller) const {
-    if (controller) {
+    if (controller)
       controller->~Controller();
-      std::free(controller);
-    }
   }
 };
+constexpr size_t scratchJsonBytes = sizeof(void *) > 4 ? 8192 : 4096; // one checkpoint document
+void *controllerStorage = nullptr; // reused by the preview and both runs
+WaterTestReserve::Allocator scratchMemory;
+constexpr const char *controllerAllocationMessage =
+    "Not enough free memory to start the cooling algorithm. Cooling has stopped; the recorded test data is retained.";
 using TestControllerPtr = std::unique_ptr<GlycolCooling::Controller, TestControllerDeleter>;
 TestControllerPtr testController;
 bool controllerAllocationFailed = false;
+// Shown after the test ends even if the finish document could not hold it.
+uint32_t finishedElapsed = 0;
+void releaseTestMemory() {
+  testController.reset();
+  std::free(controllerStorage);
+  controllerStorage = nullptr;
+  std::free(scratchMemory.detach());
+}
+bool reserveTestMemory() {
+  releaseTestMemory();
+  // This ESP toolchain implements nothrow new through throwing new; allocation
+  // failure would still abort when C++ exceptions are disabled. The constructor
+  // only initializes fixed storage, so check malloc before placement construction.
+  controllerStorage = std::malloc(sizeof(GlycolCooling::Controller));
+  void *scratch = controllerStorage ? std::malloc(scratchJsonBytes) : nullptr;
+  if (!scratch || !scratchMemory.attach(scratch, scratchJsonBytes)) {
+    std::free(scratch);
+    releaseTestMemory();
+    return false;
+  }
+  return true;
+}
 GlycolCooling::Algorithm testAlgorithm = GlycolCooling::Algorithm::PredictiveCoast;
 uint64_t lastControllerRecordUs = 0;
 double lastControllerStep = -1;
@@ -424,7 +457,7 @@ bool checkpointController() {
   const unsigned run = program.controllerRun;
   if (!run || !program.controllerRunEnded || controllerCheckpointed[run - 1])
     return true;
-  JsonDocument saved;
+  JsonDocument saved(&scratchMemory);
   controllerRunMetadata(saved.to<JsonObject>(), run);
   const bool ok = saveDocument(controllerPath(run), saved);
   controllerCheckpointed[run - 1] = ok;
@@ -450,7 +483,7 @@ void aggregateLegacyControllerResults() {
 void finishControllers() {
   auto results = terminal["controllers"].to<JsonArray>();
   for (unsigned run = 1; run <= controllerRunCount; ++run) {
-    JsonDocument saved;
+    JsonDocument saved(&scratchMemory);
     if (loadControllerCheckpoint(run, saved))
       results.add(saved.as<JsonObjectConst>());
     else if (run < program.controllerRun) {
@@ -538,6 +571,9 @@ void finishRun() {
     program.outcome = End::Failed;
     program.reason = Reason::StorageFailure;
   }
+  // The program has ended, so its history is dead weight. Release that 16 KiB
+  // block first: the finish document's pool pages can then always be placed.
+  program.releaseHistory();
   terminal.clear();
   common(terminal);
   terminal["outcome"] = endName(program.outcome);
@@ -548,7 +584,8 @@ void finishRun() {
   terminal["boot_id"] = recordingBoot;
   terminal["final_outputs"]["pump_on"] = false;
   terminal["final_outputs"]["heater_on"] = false;
-  terminal["elapsed_s"] = program.started > 0 ? uint32_t(nowUs() / 1e6 - program.started) : 0;
+  const uint32_t elapsed = program.started > 0 ? uint32_t(nowUs() / 1e6 - program.started) : 0;
+  terminal["elapsed_s"] = elapsed;
   terminal["response_settled"] = program.responseSettled;
   terminal["useful_response"] = program.usefulResponse;
   terminal["baseline_noise_c"] = program.noiseC;
@@ -565,10 +602,9 @@ void finishRun() {
     observation["reason"] = program.controllerFinalObservationCompleted ? "observation_complete" : reasonName(program.reason);
   }
   finishControllers();
-  testController.reset();
+  releaseTestMemory();
   if (controllerAllocationFailed)
-    terminal["error_detail"] = "Not enough free memory to start the cooling algorithm. Cooling has stopped; the "
-                               "recorded test data is retained.";
+    terminal["error_detail"] = controllerAllocationMessage;
   JsonObject bounds = terminal["final_seq_by_boot"].to<JsonObject>();
   closeJournal();
   bounds[recordingBoot] = recordCount ? int64_t(recordCount) - 1 : -1;
@@ -581,10 +617,12 @@ void finishRun() {
   }
   releaseMetadataReserve();
   terminalDurable = saveDocument(finishPath, terminal);
-  program.releaseHistory();
+  finishedElapsed = elapsed;
   uploadState = terminalDurable ? "pending" : "error";
   uploadError.clear();
-  reason = terminal["error_detail"] | reasonName(program.reason);
+  // Not read back from terminal: if that document overflowed, the specific
+  // reason would be lost exactly when it matters.
+  reason = controllerAllocationFailed ? controllerAllocationMessage : reasonName(program.reason);
   if (!terminalDurable)
     uploadError = "The recording is retained; saving its finish details will be retried.";
   running = false;
@@ -670,13 +708,10 @@ TestControllerPtr makeTestController(uint32_t minimumOn, uint32_t minimumOff,
   AdaptiveCooling::Config dose;
   predictive.min_on_s = dose.min_on_s = minimumOn;
   predictive.min_off_s = dose.min_off_s = minimumOff;
-  // This ESP toolchain implements nothrow new through throwing new; allocation
-  // failure would still abort when C++ exceptions are disabled. The constructor
-  // only initializes fixed storage, so check malloc before placement construction.
-  void *storage = std::malloc(sizeof(GlycolCooling::Controller));
-  if (!storage)
+  // Construct in the block reserved at start; never allocate once a test runs.
+  if (!controllerStorage)
     return {};
-  return TestControllerPtr(new (storage) GlycolCooling::Controller(algorithm, predictive, dose));
+  return TestControllerPtr(new (controllerStorage) GlycolCooling::Controller(algorithm, predictive, dose));
 }
 bool controllerPlan(JsonObject out, unsigned run) {
   // The preview uses the same constructor and effective relay settings as the
@@ -726,6 +761,7 @@ void startRun(const std::string &payload) {
   terminal.clear();
   testController.reset();
   controllerAllocationFailed = false;
+  finishedElapsed = 0;
   recordingFailed = false;
   lostRecord = false;
   recordCount = seq = 0;
@@ -823,9 +859,10 @@ void startRun(const std::string &payload) {
   finalObservation["record_valid_beer_samples"] = true;
   plan["diagnostic_max_drop_c"] = diagnosticMaximumDropC;
   auto controllers = plan["controllers"].to<JsonArray>();
-  const bool controllerPlanReady = controllerPlan(controllers.add<JsonObject>(), 1) &&
+  const bool controllerPlanReady = reserveTestMemory() && controllerPlan(controllers.add<JsonObject>(), 1) &&
                                    controllerPlan(controllers.add<JsonObject>(), 2);
   if (!controllerPlanReady) {
+    releaseTestMemory();
     manifest.clear();
     owned = false;
     uploadState = "idle";
@@ -833,6 +870,7 @@ void startRun(const std::string &payload) {
     return;
   }
   if (!program.allocateHistory()) {
+    releaseTestMemory();
     manifest.clear();
     owned = false;
     uploadState = "idle";
@@ -840,8 +878,13 @@ void startRun(const std::string &payload) {
     return;
   }
   journal = fs_open(journalPath, "wb");
+  // Every record is flushed and synced on its own, so stdio buffering only costs
+  // heap for the whole test.
+  if (journal)
+    setvbuf(journal, nullptr, _IONBF, 0);
   if (!journal) {
     program.releaseHistory();
+    releaseTestMemory();
     reason = "Unable to open the test recording file.";
     manifest.clear();
     uploadState = "idle";
@@ -862,6 +905,7 @@ void startRun(const std::string &payload) {
     closeJournal();
     removePreviousDataset();
     program.releaseHistory();
+    releaseTestMemory();
     manifest.clear();
     owned = false;
     uploadState = "idle";
@@ -872,6 +916,7 @@ void startRun(const std::string &payload) {
     closeJournal();
     removePreviousDataset();
     program.releaseHistory();
+    releaseTestMemory();
     manifest.clear();
     owned = false;
     uploadState = "idle";
@@ -1520,7 +1565,8 @@ void recoverDataset() {
     else
       controllerTerminalMetadata(terminal["controller"].to<JsonObject>(), true);
     const uint64_t began = manifest["acquisition"]["started_us"] | uint64_t(0);
-    terminal["elapsed_s"] = lastRecordUs >= began ? (lastRecordUs - began) / 1000000 : 0;
+    finishedElapsed = lastRecordUs >= began ? uint32_t((lastRecordUs - began) / 1000000) : 0;
+    terminal["elapsed_s"] = finishedElapsed;
     terminal["final_seq_by_boot"][recordingBoot] = int64_t(recordCount) - 1;
     if (damaged) {
       const uint32_t declaredCount = bytes > 0 ? (size_t(bytes) + sizeof(Record) - 1) / sizeof(Record) : recordCount;
@@ -1778,7 +1824,7 @@ void status(JsonDocument &doc) {
     }
   }
   doc["completed_pulses"] = program.completedPulses;
-  doc["elapsed_s"] = running ? uint32_t(nowUs() / 1e6 - program.started) : (terminal["elapsed_s"] | 0U);
+  doc["elapsed_s"] = running ? uint32_t(nowUs() / 1e6 - program.started) : (terminal["elapsed_s"] | finishedElapsed);
   doc["max_duration_s"] = maximumSeconds;
   doc["pump_on"] = physicalPump();
   doc["heater_on"] = physicalHeat();

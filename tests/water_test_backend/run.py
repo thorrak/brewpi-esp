@@ -27,7 +27,7 @@ if headers is None:
     raise SystemExit('Build a firmware target first to install ArduinoJson.')
 allowed = {'#include "WaterTest.h"', '#include "WaterTestCore.h"', '#include "WaterTestProtocol.h"',
            '#include "WaterTestStorage.h"', '#include "WaterTestTransport.h"', '#include "WaterTestUpload.h"',
-           '#include "WaterTestControllerSnapshot.h"'}
+           '#include "WaterTestReserve.h"', '#include "WaterTestControllerSnapshot.h"'}
 source = '\n'.join(line for name in ('WaterTestStorage.cpp', 'WaterTestTransport.cpp', 'WaterTest.cpp')
                    for line in (root / 'src' / name).read_text().splitlines()
                    if not line.startswith('#include') or line in allowed)

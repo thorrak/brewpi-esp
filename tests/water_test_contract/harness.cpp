@@ -7,10 +7,12 @@
 #include "WaterTestControllerSnapshot.h"
 #include "WaterTestStorage.h"
 #include "WaterTestUpload.h"
+#include "WaterTestReserve.h"
 #include <array>
 #include <memory>
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <string>
