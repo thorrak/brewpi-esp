@@ -22,7 +22,7 @@ typedef uint8_t DeviceAddress[8];
  */
 class JSONSaveable {
 protected:
-    static void writeJsonToFile(const char *filename, const JsonDocument& json_doc);
+    static bool writeJsonToFile(const char *filename, const JsonDocument& json_doc);
     static JsonDocument readJsonFromFile(const char*filename);
 
 };

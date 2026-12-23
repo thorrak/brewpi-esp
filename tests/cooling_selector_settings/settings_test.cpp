@@ -4,7 +4,6 @@
 
 using GlycolCooling::Algorithm;
 
-std::string filesystem_root;
 unsigned settings_writes = 0;
 unsigned min_times_writes = 0;
 TempControl tempControl;
@@ -15,11 +14,19 @@ PiLink piLink;
 Logger Log;
 
 FILE *fs_open(const char *filename, const char *mode) {
-    if (mode[0] == 'w') {
-        if (std::strcmp(filename, ExtendedSettings::filename) == 0) ++settings_writes;
-        if (std::strcmp(filename, MinTimes::filename) == 0) ++min_times_writes;
-    }
-    return std::fopen((filesystem_root + filename).c_str(), mode);
+    return std::fopen((std::string(FS_PREFIX) + filename).c_str(), mode);
+}
+
+bool fs_remove(const char *filename) {
+    return std::remove((std::string(FS_PREFIX) + filename).c_str()) == 0;
+}
+
+#undef rename
+int replace_file(const char *from, const char *to) {
+    const std::string target = to;
+    if (target == std::string(FS_PREFIX) + ExtendedSettings::filename) ++settings_writes;
+    if (target == std::string(FS_PREFIX) + MinTimes::filename) ++min_times_writes;
+    return ::rename(from, to);
 }
 
 static JsonDocument parse(const std::string &text) {
@@ -41,7 +48,7 @@ static std::string snapshot() {
 }
 
 static void write_saved(const std::string &text) {
-    FILE *file = std::fopen((filesystem_root + ExtendedSettings::filename).c_str(), "w");
+    FILE *file = fs_open(ExtendedSettings::filename, "w");
     assert(file);
     std::fwrite(text.data(), 1, text.size(), file);
     std::fclose(file);
@@ -162,9 +169,7 @@ static void verify_telnet() {
     assert(extendedSettings.glycolCoolingAlgorithm == Algorithm::PulseDose);
 }
 
-int main(int argc, char **argv) {
-    assert(argc == 2);
-    filesystem_root = argv[1];
+int main() {
     verify_defaults_and_reload();
     verify_partial_and_idempotent_updates();
     verify_invalid_http_is_atomic();

@@ -1,5 +1,8 @@
 #include <ArduinoJson.h>
 #include <cstdlib>
+#include <unistd.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 
 #include "ESPEepromAccess.h"
 #include "getGuid.h"
@@ -16,31 +19,67 @@ NimBLEAddress NoTiltDevice = NimBLEAddress("00:00:00:00:00:00", 1);
 #endif
 
 
-void JSONSaveable::writeJsonToFile(const char *filename, const ArduinoJson::JsonDocument& json_doc) {
-    FILE* file_out = fs_open(filename, "w");
+namespace {
 
-    if (!file_out) {
-        // If the above fails, we weren't able to open the file for writing
-        return;
-    }
+// Every settings file is written here first, then renamed over the original.
+// Writers take turns, so one name is enough. A leftover from a power cut is
+// never read, and the next save replaces it.
+constexpr auto temporaryFile = "/settings.tmp";
+constexpr auto temporaryPath = FS_PREFIX "/settings.tmp";
 
-    size_t len = measureJson(json_doc);
+// The HTTP server and the control loop both save settings. Readers take this
+// lock too, because LittleFS refuses to rename over an open file. Hold it for
+// file access only. The storage is static, so creating it cannot fail.
+SemaphoreHandle_t fileLock() {
+    static StaticSemaphore_t storage;
+    static const SemaphoreHandle_t lock = xSemaphoreCreateMutexStatic(&storage);
+    return lock;
+}
+
+} // namespace
+
+
+/**
+ * \brief Replace a settings file
+ *
+ * \return false if anything failed, in which case the old file is still intact
+ */
+bool JSONSaveable::writeJsonToFile(const char *filename, const ArduinoJson::JsonDocument& json_doc) {
+    // A document that ran out of memory has keys missing, which would load as defaults
+    if (json_doc.overflowed()) return false;
+
+    char path[64];
+    const int path_len = snprintf(path, sizeof(path), "%s%s", FS_PREFIX, filename);
+    if (path_len < 0 || (size_t)path_len >= sizeof(path)) return false;
+
+    const size_t len = measureJson(json_doc);
     char* buf = (char*)malloc(len + 1);
-    if (buf) {
-        serializeJson(json_doc, buf, len + 1);
-        fwrite(buf, 1, len, file_out);
-        free(buf);
-    }
+    if (!buf) return false;
+    serializeJson(json_doc, buf, len + 1);
 
-    fclose(file_out);
+    bool saved = false;
+    xSemaphoreTake(fileLock(), portMAX_DELAY);
+    FILE* file_out = fs_open(temporaryFile, "w");
+    if (file_out) {
+        saved = fwrite(buf, 1, len, file_out) == len && fflush(file_out) == 0 && fsync(fileno(file_out)) == 0;
+        if (fclose(file_out) != 0) saved = false;
+        if (saved) saved = rename(temporaryPath, path) == 0;
+        if (!saved) fs_remove(temporaryFile);
+    }
+    xSemaphoreGive(fileLock());
+
+    free(buf);
+    return saved;
 }
 
 
 ArduinoJson::JsonDocument JSONSaveable::readJsonFromFile(const char *filename) {
     JsonDocument json_doc;
 
+    xSemaphoreTake(fileLock(), portMAX_DELAY);
     FILE* file_in = fs_open(filename, "r");
     if (!file_in) {
+        xSemaphoreGive(fileLock());
         // If the above fails, we weren't able to open the file for reading
         piLink.print("Failed to open file: ");
         piLink.print(filename);
@@ -61,6 +100,7 @@ ArduinoJson::JsonDocument JSONSaveable::readJsonFromFile(const char *filename) {
     }
 
     fclose(file_in);
+    xSemaphoreGive(fileLock());
     return json_doc;
 }
 

@@ -48,8 +48,10 @@ with tempfile.TemporaryDirectory(prefix="brewpi-selector-settings-") as temp:
     http = (ROOT / "src/http_server.cpp").read_text()
     commands = (ROOT / "src/CommandProcessor.cpp").read_text()
     source = '#include "shim.h"\n'
+    helpers_end = constants.index("} // namespace") + 2
+    source += constants[constants.index("namespace {"):helpers_end]
     for signature in [
-        "void JSONSaveable::writeJsonToFile",
+        "bool JSONSaveable::writeJsonToFile",
         "ArduinoJson::JsonDocument JSONSaveable::readJsonFromFile",
         "ExtendedSettings::ExtendedSettings()",
         "void ExtendedSettings::setDefaults()",
@@ -87,4 +89,4 @@ with tempfile.TemporaryDirectory(prefix="brewpi-selector-settings-") as temp:
          "-o", str(executable)],
         check=True,
     )
-    subprocess.run([str(executable), str(build)], check=True)
+    subprocess.run([str(executable)], cwd=build, check=True)

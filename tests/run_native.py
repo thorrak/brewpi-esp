@@ -41,7 +41,7 @@ def main():
                 "-Werror", "-pedantic", "-fno-fast-math", "-ffp-contract=off", "-Isrc",
                 "-I" + str(json_headers), *sources, "-o", binary)
             run(binary)
-    for name in ["cooling_selector_settings", "glycol_tuning", "predictive_coast_integration",
+    for name in ["cooling_selector_settings", "settings_persistence", "glycol_tuning", "predictive_coast_integration",
                  "water_test_backend", "water_test_storage", "water_test_transport", "water_test_upload_arena", "controller_memory", "static_file_serving",
                  "crash_dump", "http_json_response", "tcp_backend", "startup_health", "bluetooth_watchdog", "iic_lcd"]:
         print(f"Running {name}", flush=True)
