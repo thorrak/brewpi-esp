@@ -263,6 +263,24 @@ static void test_cut_off_reply_is_refused() {
     check_reply_is_refused([](Reply& reply) { reply.framing = Reply::UntilClose; });
 }
 
+// Without a length there is no telling whether the reply is whole, so what needs all of it must check for itself.
+static void test_short_reply_without_a_length_is_used() {
+    Fermentrack server;
+    boot(server);
+    respond = [&](const Request& request) {
+        Reply reply = server(request);
+        reply.framing = Reply::UntilClose;
+        return reply;
+    };
+    upstreamSettings.deviceID[0] = upstreamSettings.apiKey[0] = '\0';
+    strcpy(upstreamSettings.username, "brewer");
+    run_for(10);
+    assert(upstreamSettings.isRegistered());
+    server.flags["refresh_config"] = true;
+    run_for(60);
+    assert(!server.flags["refresh_config"] && count("PATCH", "/messages/") == 1);
+}
+
 // --- Messages -------------------------------------------------------------------
 
 static const char* const MIN_TIMES = R"({"MIN_COOL_OFF_TIME":301,"MIN_HEAT_OFF_TIME":302,"MIN_COOL_ON_TIME":183,)"
@@ -712,6 +730,7 @@ int main(int argc, char** argv) {
         TEST(test_oversized_reply_is_refused),
         TEST(test_reply_without_memory_is_refused),
         TEST(test_cut_off_reply_is_refused),
+        TEST(test_short_reply_without_a_length_is_used),
         TEST(test_min_times_are_applied_and_kept),
         TEST(test_bad_min_times_change_nothing),
         TEST(test_unchanged_min_times_keep_the_preset),

@@ -113,6 +113,7 @@ esp_err_t esp_http_client_set_post_field(esp_http_client_handle_t client, const 
 }
 int esp_http_client_get_status_code(esp_http_client_handle_t client) { return client->status; }
 int64_t esp_http_client_get_content_length(esp_http_client_handle_t client) { return client->content_length; }
+bool esp_http_client_is_chunked_response(esp_http_client_handle_t client) { return client->chunked; }
 bool esp_http_client_is_complete_data_received(esp_http_client_handle_t client) { return client->complete; }
 esp_err_t esp_http_client_cleanup(esp_http_client_handle_t client) { delete client; return ESP_OK; }
 

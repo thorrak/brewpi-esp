@@ -35,6 +35,18 @@ static esp_err_t http_event_handler(esp_http_client_event_t *evt) {
     return ESP_OK;
 }
 
+/**
+ * \brief Check that a reply was not cut off, as far as the server lets us
+ *
+ * A server can also end the reply by closing the connection. Then any reply looks complete. Those that matter are
+ * JSON objects, which cannot be read without their end.
+ */
+static bool is_complete(esp_http_client_handle_t client) {
+    if (!esp_http_client_is_chunked_response(client) && esp_http_client_get_content_length(client) < 0)
+        return true;
+    return esp_http_client_is_complete_data_received(client);
+}
+
 restHandler rest_handler; // Global data sender
 
 
@@ -229,7 +241,7 @@ sendResult restHandler::send_json_str(std::string &payload, const char *url, Htt
         if (response.dropped()) {
             Log.error("send_json_str: No room for the reply, or it is over %d bytes\r\n", (int)HttpResponse::MAX_SIZE);
             result = sendResult::failure;
-        } else if (status_code != 204 && !esp_http_client_is_complete_data_received(client)) {
+        } else if (status_code != 204 && !is_complete(client)) {
             Log.error("send_json_str: The reply was cut off\r\n");
             response.clear();
             result = sendResult::failure;
