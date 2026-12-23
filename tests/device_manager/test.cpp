@@ -695,6 +695,21 @@ static void saved_text_is_kept_for_older_firmware() {
     assert(read_file(0).find("\"j\"") == std::string::npos && read_file(0).find("cal16") == std::string::npos);
 }
 
+// A factory reset removes every device. The compressor needs its rest just the same when the cooler is set up again.
+static void factory_reset_keeps_the_minimum_off_time() {
+    start_chamber(20);
+    run(2 * minTimes.MIN_COOL_OFF_TIME_FRIDGE_CONSTANT);
+    if (!cooling()) seconds_until(cooling);
+    assert(relay_on(26));
+    assert(eepromManager.initializeEeprom());
+    assert(!relay_on(26) && tempControl.getState() == IDLE);
+    update(cooler_on_pin);
+    update(onewire(2, DEVICE_CHAMBER_TEMP, fridge_probe));
+    tempControl.setMode(Modes::fridgeConstant);
+    tempControl.cs.fridgeSetting = intToTemp(12);
+    assert(seconds_until(cooling) >= minTimes.MIN_COOL_OFF_TIME_FRIDGE_CONSTANT);
+}
+
 // The HTTP server can look at the output at any point, so it must not find the one that is about to be deleted.
 static bool found_removed_cooler;
 static void output_is_replaced_before_it_is_deleted() {
@@ -731,6 +746,7 @@ int main() {
     relay_in_a_slot_that_held_a_sensor();
     compares_with_the_device_in_use();
     output_is_replaced_before_it_is_deleted();
+    factory_reset_keeps_the_minimum_off_time();
     std::cout << "Device replacement passed\n";
 
     for (char unit : {'C', 'F'}) {
