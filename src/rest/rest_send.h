@@ -170,6 +170,7 @@ private:
     // Message processing — split into local apply + one-at-a-time HTTP acks
     restMessages messages;
     restMessages pending_acks;
+    bool acks_follow_config = false;  // Whether the updates waiting for an ack were applied, not cancelled by a reset
     void apply_pending_messages();
     bool perform_next_action();
     bool ack_next_pending_message();

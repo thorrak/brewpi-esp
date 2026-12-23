@@ -134,7 +134,8 @@ void restHandler::process() {
         return;
 
     // P3: Fetch messages from server (when status response indicated messages exist)
-    if (messages_pending_on_server && !message_fetch_retry.waiting(rest_millis())) {
+    // After a failed ack this waits for the next try, so that an update is fetched right before it is acked.
+    if (messages_pending_on_server && !message_fetch_retry.waiting(rest_millis()) && !ack_retry.waiting(rest_millis())) {
         record_attempt(message_fetch_retry, get_messages(false));
         return;
     }

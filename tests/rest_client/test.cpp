@@ -88,6 +88,55 @@ static void test_failed_acknowledgement_waits_and_is_sent_again() {
     assert(!server.flags["refresh_config"]);
 }
 
+// An acknowledgement clears the flag for good, so it must not be sent for an edit that was not fetched.
+static void test_edit_during_a_failed_acknowledgement_is_applied() {
+    for (bool answered : {true, false}) {
+        for (unsigned seconds_later : {0, 2}) {
+            Fermentrack server;
+            boot(server);
+            run_for(40);
+            server.flags["updated_cc"] = true;
+            bool failed = false, edited = false;
+            respond = [&](const Request& request) {
+                // Fermentrack stores what is pushed, so this would replace the edit.
+                if (edited && request.method == "PUT" && request.url.find("/fullconfig/") != std::string::npos)
+                    assert(tempControl.cc.Kp == stringToFixedPoint("9.0"));
+                if (request.method != "PATCH" || failed) return server(request);
+                failed = true;
+                Reply reply;
+                reply.status = 500;
+                reply.answered = answered;
+                return reply;
+            };
+            while (!failed) pass();
+            assert(tempControl.cc.Kp == stringToFixedPoint("7.0"));
+            run_for(seconds_later);
+            server.cc.replace(server.cc.find("\"Kp\":7.0"), 8, "\"Kp\":9.0");
+            server.flags["updated_cc"] = edited = true;
+            run_for(120);
+            assert(!server.flags["updated_cc"]);
+            assert(tempControl.cc.Kp == stringToFixedPoint("9.0"));
+        }
+    }
+}
+
+// These updates were made before the reset, so fetching them again would undo it.
+static void test_failed_acknowledgement_does_not_undo_a_reset() {
+    for (const char* action : {"reset_eeprom", "default_cc"}) {
+        Fermentrack server;
+        boot(server);
+        server.flags[action] = server.flags["updated_cc"] = true;
+        int acks = 0;
+        respond = [&](const Request& request) {
+            if (request.method == "PATCH" && ++acks == 2) { Reply reply; reply.status = 500; return reply; }
+            return server(request);
+        };
+        while (acks < 3) pass();
+        assert(count("GET", "/fullconfig/") == 0);
+        assert(!server.flags[action] && !server.flags["updated_cc"]);
+    }
+}
+
 // The first retry comes quickly, so one lost request does not hold up an update.
 static void test_single_failure_is_retried_within_seconds() {
     Fermentrack server;
@@ -633,6 +682,8 @@ int main(int argc, char** argv) {
         TEST(test_unusable_config_is_not_fetched_in_a_loop),
         TEST(test_failed_message_fetch_waits_and_recovers),
         TEST(test_failed_acknowledgement_waits_and_is_sent_again),
+        TEST(test_edit_during_a_failed_acknowledgement_is_applied),
+        TEST(test_failed_acknowledgement_does_not_undo_a_reset),
         TEST(test_single_failure_is_retried_within_seconds),
         TEST(test_backoff_across_millisecond_rollover),
         TEST(test_profile_does_not_push_status_continuously),

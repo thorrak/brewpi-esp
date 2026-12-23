@@ -81,10 +81,16 @@ bool restHandler::ack_next_pending_message() {
         if (!(pending_acks.*ack.flag))
             continue;
 
-        // Keep a failed ack, or the server would send the same message again
         const bool accepted = set_message_processed(ack.key);
-        if (accepted)
+        if (accepted) {
             pending_acks.*ack.flag = false;
+        } else if (acks_follow_config && ack.flag != &restMessages::refresh_config) {
+            // The settings can be edited again before the next try, and that ack would then discard the edit.
+            // So read the messages again, and fetch and ack the update as if it were new if it is still there.
+            pending_acks.*ack.flag = false;
+            messages_pending_on_server = true;
+        }
+        // Any other failed ack is kept, or the server would send the same message again
         record_attempt(ack_retry, accepted);
         return true;
     }
@@ -102,6 +108,7 @@ bool restHandler::reset_eeprom() {
     if(messages.updated_cc) { messages.updated_cc = false; pending_acks.updated_cc = true; }
     if(messages.updated_mt) { messages.updated_mt = false; pending_acks.updated_mt = true; }
     if(messages.updated_devices) { messages.updated_devices = false; pending_acks.updated_devices = true; }
+    acks_follow_config = false;
     needs_config_fetch = false;
     force_full_config_send = true;
     return true;
@@ -133,6 +140,7 @@ bool restHandler::default_cc() {
     // Cancel pending cc update
     messages.updated_cc = false;
     pending_acks.updated_cc = true;
+    acks_follow_config = false;
     needs_config_fetch = false;  // Set again if other updates are waiting
     return true;
 }
@@ -143,6 +151,7 @@ bool restHandler::default_cs() {
     // Cancel pending cs update
     messages.updated_cs = false;
     pending_acks.updated_cs = true;
+    acks_follow_config = false;
     needs_config_fetch = false;  // Set again if other updates are waiting
     return true;
 }
@@ -286,6 +295,7 @@ bool restHandler::fetch_and_apply_config() {
     messages.updated_devices = false;
     messages.updated_mt = false;
 
+    acks_follow_config = true;
     needs_config_fetch = false;
     force_full_config_send = true;  // Always send a full config after processing an update
 
