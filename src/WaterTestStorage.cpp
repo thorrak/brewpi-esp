@@ -337,16 +337,19 @@ bool reserveMetadata() {
   return ok;
 }
 void releaseMetadataReserve() { fs_remove(reservePath); }
+// Power can fail after any one removal. Recovery treats recording or controller
+// files without a manifest as damaged, so the manifest outlives them. The saved
+// receipt and resume outlive the manifest, so the next boot releases control and
+// finishes the cleanup. A failed removal must not let a later one break this.
 bool removePreviousDataset() {
-  bool removed = true;
-  for (auto path : {journalPath, manifestPath, receiptPath, resumedPath, finishPath,
-                    "/water-test-boots.json", controllerOnePath, controllerTwoPath, reservePath}) {
+  for (auto path : {journalPath, reservePath, finishPath, "/water-test-boots.json", controllerOnePath,
+                    controllerTwoPath, manifestPath, receiptPath, resumedPath}) {
     if (fs_exists(path) && !fs_remove(path))
-      removed = false;
+      return false;
     const std::string temporary = std::string(path) + ".tmp";
     if (fs_exists(temporary.c_str()) && !fs_remove(temporary.c_str()))
-      removed = false;
+      return false;
   }
-  return removed;
+  return true;
 }
 } // namespace WaterTestStorage

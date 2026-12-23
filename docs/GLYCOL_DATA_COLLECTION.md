@@ -265,7 +265,9 @@ that the shutdown time was unobserved; it never invents an OFF transition in the
 previous boot's clock. Pending uploads retry the same manifest, batches, and
 finish, including records the server may already have accepted. Local records
 are removed only after a durable server receipt. Saved metadata remains until
-normal control has been explicitly resumed. A new test cannot overwrite pending
+normal control has been explicitly resumed. If power fails while a submitted and
+resumed test's files are being removed, the next start releases normal control,
+finishes the removal and allows a new test. A new test cannot overwrite pending
 data. Damaged metadata or a changed completed recording blocks replacement and
 holds outputs OFF, with a visible error; its files remain available for recovery.
 

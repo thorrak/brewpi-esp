@@ -1,0 +1,83 @@
+// Power is cut after a chosen file removal; a second process then boots from
+// the files that were left. Every case uses the production cleanup and recovery.
+size_t storedFiles() {
+  return std::distance(std::filesystem::directory_iterator(Native::root), std::filesystem::directory_iterator{});
+}
+int requestedCut(const std::string &scenario) {
+  return std::atoi(scenario.c_str() + scenario.find_first_of("0123456789"));
+}
+void submitAndRequestResume() {
+  start();
+  finishEligibleStopped();
+  submit();
+  JsonDocument release;
+  std::string error;
+  assert(WaterTest::requestResume(release, error));
+}
+void cutPowerDuringCleanup(int removals) {
+  submitAndRequestResume();
+  // Leave everything a cleanup can ever have to delete, including a journal
+  // whose first removal failed and abandoned temporary files.
+  const char *paths[] = {WaterTest::journalPath, WaterTest::manifestPath, WaterTest::finishPath,
+                         WaterTest::receiptPath, WaterTest::resumedPath, WaterTest::reservePath,
+                         WaterTest::controllerOnePath, WaterTest::controllerTwoPath, "/water-test-boots.json"};
+  for (const char *path : paths) {
+    if (!fs_exists(path))
+      writeFile(path, "leftover");
+    writeFile((std::string(path) + ".tmp").c_str(), "leftover");
+  }
+  assert(storedFiles() == 18);
+  Native::removalsBeforePowerCut = removals;
+  try {
+    WaterTest::tick();
+  } catch (const Native::PowerCut &) {
+    assert(storedFiles() == size_t(18 - removals));
+    return;
+  }
+  assert(false);
+}
+// The deletion order used by earlier firmware removed the journal and manifest
+// first, then the receipt and resume record, then the controller results.
+void interruptOldCleanup(const std::string &scenario) {
+  submitAndRequestResume();
+  writeFile(WaterTest::controllerOnePath, "saved controller results");
+  writeFile(WaterTest::controllerTwoPath, "saved controller results");
+  assert(fs_remove(WaterTest::manifestPath) && !fs_exists(WaterTest::journalPath));
+  if (scenario == "old_cleanup_no_receipt_before_reboot")
+    assert(fs_remove(WaterTest::receiptPath));
+  else if (scenario == "old_cleanup_no_resume_before_reboot")
+    assert(fs_remove(WaterTest::resumedPath));
+  else if (scenario == "old_cleanup_damaged_receipt_before_reboot")
+    writeFile(WaterTest::receiptPath, "invalid");
+  else if (scenario == "old_cleanup_other_receipt_before_reboot") {
+    JsonDocument receipt;
+    receipt["test_id"] = "00000000-0000-4000-8000-000000000000";
+    receipt["submitted"] = true;
+    assert(WaterTest::saveDocument(WaterTest::receiptPath, receipt));
+  } else
+    assert(scenario == "old_cleanup_proven_before_reboot");
+}
+void verifyReleasedAndRestart() {
+  assert(!WaterTest::controlOwned() && !WaterTest::recoveryBlocked && !WaterTest::startupHold);
+  // Normal control keeps its loaded settings and its outputs from the first tick.
+  tempControl.cooler->setActive(true);
+  WaterTest::tick();
+  assert(WaterTest::physicalPump() && tempControl.cs.mode == 'b' && Native::resumes == 0);
+  tempControl.cooler->setActive(false);
+  fresh(2);
+  JsonDocument state;
+  WaterTest::status(state);
+  assert(state["control_owned"] == false && state["can_start"] == true);
+  start(); // Also requires every leftover to be gone.
+}
+bool powerCutRegression(const std::string &scenario) {
+  if (scenario == "cleanup_cut_after_reboot")
+    verifyReleasedAndRestart();
+  else if (scenario.rfind("cleanup_cut_", 0) == 0)
+    cutPowerDuringCleanup(requestedCut(scenario));
+  else if (scenario.rfind("old_cleanup_", 0) == 0)
+    interruptOldCleanup(scenario);
+  else
+    return false;
+  return true;
+}

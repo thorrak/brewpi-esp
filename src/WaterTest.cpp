@@ -1382,12 +1382,28 @@ bool uncommittedEmptyStartup() {
   const bool closed = fclose(file) == 0;
   return empty && closed;
 }
+// Earlier firmware removed the manifest before the controller files, so a power
+// cut during cleanup left files that look like damaged metadata. With the journal
+// gone too, only an intact receipt and resume for the same test prove that the
+// recording was delivered and control was released before those files were left.
+bool interruptedCleanup() {
+  if (fs_exists(manifestPath) || fs_exists(journalPath))
+    return false;
+  JsonDocument receipt, resumed;
+  return loadDocument(receiptPath, receipt) && loadDocument(resumedPath, resumed) &&
+         receipt["test_id"].is<const char *>() && receipt["test_id"] == resumed["test_id"] &&
+         receipt["submitted"] == true && resumed["resumed"] == true;
+}
 void recoverDataset() {
   if (!fs_exists(manifestPath) && !fs_exists(journalPath) &&
       !fs_exists(controllerOnePath) && !fs_exists(controllerTwoPath) &&
       !fs_exists((std::string(controllerOnePath) + ".tmp").c_str()) &&
       !fs_exists((std::string(controllerTwoPath) + ".tmp").c_str()))
     return;
+  if (interruptedCleanup()) {
+    removePreviousDataset();
+    return;
+  }
   if (uncommittedEmptyStartup()) {
     startupHold = true;
     forceOff();

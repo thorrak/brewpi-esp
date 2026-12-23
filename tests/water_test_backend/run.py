@@ -103,7 +103,12 @@ with tempfile.TemporaryDirectory(prefix='water-test-backend-') as temp:
                           ('orphan_controller_one_tmp', 'orphan_blocked'),
                           ('orphan_controller_only', 'orphan_blocked'),
                           ('orphan_controller_tmp_only', 'orphan_blocked'),
-                          ('orphan_controller_two_tmp', 'orphan_blocked')]:
+                          ('orphan_controller_two_tmp', 'orphan_blocked'),
+                          *((f'cleanup_cut_{removals}', 'cleanup_cut') for removals in range(1, 19)),
+                          ('old_cleanup_proven', 'idle'), ('old_cleanup_no_receipt', 'orphan_blocked'),
+                          ('old_cleanup_no_resume', 'orphan_blocked'),
+                          ('old_cleanup_other_receipt', 'orphan_blocked'),
+                          ('old_cleanup_damaged_receipt', 'orphan_blocked')]:
         reboot = build / before
         subprocess.run([str(binary), before + '_before_reboot', str(reboot)], check=True)
         subprocess.run([str(binary), after + '_after_reboot', str(reboot)], check=True)
