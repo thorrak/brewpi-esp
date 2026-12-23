@@ -427,6 +427,21 @@ void TempControl::loadDefaultSettings(){
 }
 
 /**
+ * Replace the settings with the defaults, turn everything off, and save.
+ *
+ * Use this when a user asks for a reset. loadDefaultSettings() is the startup fallback and is not meant to save.
+ */
+void TempControl::resetSettingsToDefaults(){
+	// The defaults already have the mode set to off, so setMode() sees no change and would leave the outputs on.
+	if (extendedSettings.glycol) resetGlycolControl();
+	state = IDLE;
+	loadDefaultSettings();
+	// Apply the OFF edge before a filesystem write can delay it.
+	updateOutputs();
+	storeSettings();
+}
+
+/**
  * Store control constants to EEPROM.
  */
 void TempControl::storeConstants() {
@@ -472,6 +487,16 @@ void TempControl::loadDefaultConstants(){
   // (We have the flash space to do this the less flash-conscious way)
   cc.setDefaults();
 	initFilters();
+}
+
+/**
+ * Replace the control constants with the defaults, and save.
+ *
+ * Use this when a user asks for a reset. loadDefaultConstants() is the startup fallback and does not save.
+ */
+void TempControl::resetConstantsToDefaults(){
+	loadDefaultConstants();
+	storeConstants();
 }
 
 /**

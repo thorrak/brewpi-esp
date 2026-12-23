@@ -239,7 +239,7 @@ void CommandProcessor::versionInfo() {
  * \ingroup commands
  */
 void CommandProcessor::setDefaultConstants() {
-  tempControl.loadDefaultConstants();
+  tempControl.resetConstantsToDefaults();
   display.printStationaryText(); // reprint stationary text to update to right
                                  // degree unit
   sendControlConstants();        // update script with new settings
@@ -252,7 +252,7 @@ void CommandProcessor::setDefaultConstants() {
  * \ingroup commands
  */
 void CommandProcessor::setDefaultSettings() {
-  tempControl.loadDefaultSettings();
+  tempControl.resetSettingsToDefaults();
   sendControlSettings(); // update script with new settings
   logInfo(INFO_DEFAULT_SETTINGS_LOADED);
 }
