@@ -215,7 +215,7 @@ struct DeviceDefinition {
 	int8_t pio=0;
 	int8_t deactivate=0;
 	int8_t calibrationAdjust=0;
-	DeviceAddress address={0};
+	DeviceAddress address={0xFF};	// This first byte means that no address was given
 #ifdef HAS_BLUETOOTH
 	NimBLEAddress btAddress;
 #endif

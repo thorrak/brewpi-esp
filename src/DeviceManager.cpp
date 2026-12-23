@@ -367,18 +367,16 @@ void DeviceManager::installDevice(DeviceConfig& config)
 
 
 /**
- * \brief Check if two device definitions refer to the same hardware doing the same job
- *
- * Calibration is not compared, because it can change without removing the device.
+ * \brief Check if two device definitions refer to the same hardware, whatever it is used for
  */
-static bool isSameDevice(const DeviceConfig& a, const DeviceConfig& b)
+static bool isSameHardware(const DeviceConfig& a, const DeviceConfig& b)
 {
-	if (a.deviceFunction != b.deviceFunction || a.chamber != b.chamber || a.beer != b.beer || a.deviceHardware != b.deviceHardware)
+	if (a.deviceHardware != b.deviceHardware)
 		return false;
 
 	switch (a.deviceHardware) {
 		case DEVICE_HARDWARE_PIN:
-			return a.hw.pinNr == b.hw.pinNr && a.hw.invert == b.hw.invert;
+			return a.hw.pinNr == b.hw.pinNr;
 		case DEVICE_HARDWARE_ONEWIRE_TEMP:
 			return a.hw.pinNr == b.hw.pinNr && memcmp(a.hw.address, b.hw.address, sizeof(a.hw.address)) == 0;
 #ifdef HAS_BLUETOOTH
@@ -393,6 +391,18 @@ static bool isSameDevice(const DeviceConfig& a, const DeviceConfig& b)
 		default:
 			return false;
 	}
+}
+
+
+/**
+ * \brief Check if two device definitions refer to the same hardware doing the same job
+ *
+ * Calibration is not compared, because it can change without removing the device.
+ */
+static bool isSameDevice(const DeviceConfig& a, const DeviceConfig& b)
+{
+	return a.deviceFunction == b.deviceFunction && a.chamber == b.chamber && a.beer == b.beer && isSameHardware(a, b)
+		&& (a.deviceHardware != DEVICE_HARDWARE_PIN || a.hw.invert == b.hw.invert);
 }
 
 
@@ -553,7 +563,8 @@ void assignIfSet(int8_t value, uint8_t* target) {
  * \brief Safely updates the device definition.
  *
  * Only changes that result in a valid device, with no conflicts with other
- * devices are allowed.
+ * devices are allowed. A slot that is in use keeps its hardware until that
+ * device is removed.
  */
 DeviceConfig DeviceManager::updateDeviceDefinition(DeviceDefinition dev)
 {
@@ -626,6 +637,12 @@ DeviceConfig DeviceManager::updateDeviceDefinition(DeviceDefinition dev)
 	// setting function to none clears all other fields.
 	if (target.deviceFunction==DEVICE_NONE)
 		target.setDefaults();
+
+	// The client may not know that this slot is in use, so never replace what is installed there
+	if (original.deviceFunction != DEVICE_NONE && target.deviceFunction != DEVICE_NONE && !isSameHardware(original, target)) {
+		Log.warning("Ignoring device: slot %d is in use by another device, which has to be removed first.\r\n", dev.id);
+		return original;
+	}
 
 	bool valid = isDeviceValid(target, original, dev.id);
 	if (valid) {

@@ -7,6 +7,7 @@
 #include "TempControl.h"
 #include "TempSensorDisconnected.h"
 #include "WaterTest.h"
+#include "thorlog.h"
 #include "getGuid.h"
 #ifdef HAS_BLUETOOTH
 #include "wireless/BTScanner.h"
@@ -209,8 +210,8 @@ static void accepts_the_addresses_other_hardware_sends() {
     assert(eepromManager.fetchDevice(0).deviceFunction == DEVICE_CHAMBER_COOL);
     update(R"({"i":1,"c":1,"b":0,"f":2,"h":1,"p":25,"x":true,"a":"0000000000000000"})");
     assert(eepromManager.fetchDevice(1).deviceFunction == DEVICE_CHAMBER_HEAT);
-    update(R"({"i":0,"c":1,"b":0,"f":3,"h":7,"a":"68:FF:7B:A0:3D:03","n":""})");
-    assert(std::string(eepromManager.fetchDevice(0).hw.tplink_mac) == "68:FF:7B:A0:3D:03");
+    update(R"({"i":4,"c":1,"b":0,"f":3,"h":7,"a":"68:FF:7B:A0:3D:03","n":""})");
+    assert(std::string(eepromManager.fetchDevice(4).hw.tplink_mac) == "68:FF:7B:A0:3D:03");
 #ifdef HAS_BLUETOOTH
     update(R"({"i":2,"c":1,"b":0,"f":5,"h":5,"a":"49:42:06:00:05:08","j":"0.000"})");
     assert(eepromManager.fetchDevice(2).hw.btAddress.toString() == "49:42:06:00:05:08");
@@ -326,7 +327,7 @@ static void unchanged_devices_are_left_running() {
 }
 
 static void unchanged_plug_is_left_running() {
-    const std::string plug = R"({"i":0,"c":1,"b":0,"f":3,"h":7,"a":"68:FF:7B:A0:3D:03","n":"01"})";
+    const std::string plug = R"({"i":4,"c":1,"b":0,"f":3,"h":7,"a":"68:FF:7B:A0:3D:03","n":"01"})";
     start_chamber(20);
     tp_link_scanner.lTPLinkPlugs.push_back({"68:FF:7B:A0:3D:03", "01", "Fridge"});
     tp_link_scanner.lTPLinkPlugs.push_back({"68:FF:7B:A0:3D:03", "02", "Other outlet"});
@@ -341,7 +342,7 @@ static void unchanged_plug_is_left_running() {
     assert(cooling() && first.last_read_on && first.switched_on == 1 && first.switched_off == 0);
 
     // The other outlet of the same strip is different hardware.
-    update(R"({"i":0,"c":1,"b":0,"f":3,"h":7,"a":"68:FF:7B:A0:3D:03","n":"02"})");
+    update(R"({"i":5,"c":1,"b":0,"f":3,"h":7,"a":"68:FF:7B:A0:3D:03","n":"02"})");
     assert(!first.last_read_on && tempControl.getState() == IDLE);
     run(5);
     assert(!second.last_read_on);
@@ -351,8 +352,7 @@ static void unchanged_plug_is_left_running() {
 // usually it is the same compressor on a different wire.
 static void moved_cooler_waits_for_the_minimum_off_time() {
     const std::string changed[] = {
-        R"({"i":0,"c":1,"b":0,"f":3,"h":1,"p":27,"x":true})",   // Another pin
-        R"({"i":4,"c":1,"b":0,"f":3,"h":1,"p":27,"x":true})",   // Another pin and slot
+        R"({"i":4,"c":1,"b":0,"f":3,"h":1,"p":27,"x":true})",   // Another pin, which needs another slot
         R"({"i":0,"c":1,"b":0,"f":3,"h":1,"p":26,"x":false})",  // The other polarity
     };
     for (const std::string& definition : changed) {
@@ -373,12 +373,12 @@ static void moved_cooler_waits_for_the_minimum_off_time() {
 static void off_time_starts_when_the_output_is_removed() {
     start_chamber(20);
     Host::now_us += 40 * 1000000;
-    update(R"({"i":0,"c":1,"b":0,"f":3,"h":1,"p":27,"x":true})");
+    update(R"({"i":4,"c":1,"b":0,"f":3,"h":1,"p":27,"x":true})");
     assert(seconds_until(cooling) >= minTimes.MIN_COOL_OFF_TIME_FRIDGE_CONSTANT);
 
     start_chamber(4, false);
     Host::now_us += 40 * 1000000;
-    update(R"({"i":1,"c":1,"b":0,"f":2,"h":1,"p":27,"x":true})");
+    update(R"({"i":4,"c":1,"b":0,"f":2,"h":1,"p":27,"x":true})");
     assert(seconds_until(heating) >= minTimes.MIN_HEAT_OFF_TIME);
 
     // In test mode the outputs are switched by hand, whatever the state says.
@@ -387,7 +387,7 @@ static void off_time_starts_when_the_output_is_removed() {
     run(2000);
     assert(!cooling() && tempControl.timeSinceCooling() > minTimes.MIN_COOL_OFF_TIME_FRIDGE_CONSTANT);
     tempControl.cooler->setActive(true);
-    update(R"({"i":0,"c":1,"b":0,"f":3,"h":1,"p":27,"x":true})");
+    update(R"({"i":4,"c":1,"b":0,"f":3,"h":1,"p":27,"x":true})");
     tempControl.setMode(Modes::fridgeConstant);
     tempControl.cs.fridgeSetting = intToTemp(12);
     assert(seconds_until(cooling) >= minTimes.MIN_COOL_OFF_TIME_FRIDGE_CONSTANT);
@@ -405,7 +405,7 @@ static void removed_cooler_is_still_protected_when_added_again() {
 
 static void moved_heater_waits_for_the_minimum_off_time() {
     start_chamber(4, false);
-    update(R"({"i":1,"c":1,"b":0,"f":2,"h":1,"p":27,"x":true})");
+    update(R"({"i":4,"c":1,"b":0,"f":2,"h":1,"p":27,"x":true})");
     assert(tempControl.getState() == IDLE && !relay_on(25));
     assert(seconds_until(heating) >= minTimes.MIN_HEAT_OFF_TIME);
 
@@ -415,14 +415,14 @@ static void moved_heater_waits_for_the_minimum_off_time() {
     update(R"({"i":5,"c":1,"b":0,"f":4,"h":1,"p":27,"x":true})");
     run(2);
     assert(relay_on(27) && heating());
-    update(R"({"i":5,"c":1,"b":0,"f":4,"h":1,"p":14,"x":true})");
+    update(R"({"i":6,"c":1,"b":0,"f":4,"h":1,"p":14,"x":true})");
     assert(tempControl.getState() == IDLE && !relay_on(27));
     assert(seconds_until(heating) >= minTimes.MIN_HEAT_OFF_TIME);
 }
 
 static void replacing_an_idle_output_does_not_stop_the_other() {
     start_chamber(20);
-    update(R"({"i":1,"c":1,"b":0,"f":2,"h":1,"p":27,"x":true})");
+    update(R"({"i":4,"c":1,"b":0,"f":2,"h":1,"p":27,"x":true})");
     run(1);
     assert(cooling() && relay_on(26) && relay_writes(26, false) == 0);
 }
@@ -441,7 +441,7 @@ static void glycol_pump_is_protected_too() {
     update(cooler_on_pin);
     assert(cooling() && relay_on(26) && relay_writes(26, false) == 0);
 
-    update(R"({"i":0,"c":1,"b":0,"f":3,"h":1,"p":27,"x":true})");
+    update(R"({"i":4,"c":1,"b":0,"f":3,"h":1,"p":27,"x":true})");
     assert(tempControl.getState() == IDLE && !relay_on(26) && !relay_on(27));
     assert(tempControl.timeSinceCooling() == 0);
     const int moved = seconds_until(cooling);
@@ -453,8 +453,8 @@ static void glycol_pump_is_protected_too() {
 
 static void unchanged_wireless_sensors_are_kept() {
 #ifdef HAS_BLUETOOTH
-    const std::string inkbird = R"({"i":2,"c":1,"b":0,"f":5,"h":5,"a":"49:42:06:00:05:08","j":)";
-    const std::string red_tilt = R"({"i":3,"c":1,"b":1,"f":9,"h":6,"a":"df:02:b9:9d:38:25","j":)";
+    const std::string inkbird = R"({"i":5,"c":1,"b":0,"f":5,"h":5,"a":"49:42:06:00:05:08","j":)";
+    const std::string red_tilt = R"({"i":6,"c":1,"b":1,"f":9,"h":6,"a":"df:02:b9:9d:38:25","j":)";
     start_chamber(20);
     update(inkbird + "0}");
     update(red_tilt + "0}");
@@ -470,7 +470,7 @@ static void unchanged_wireless_sensors_are_kept() {
     assert(tempControl.fridgeSensor->readRawCached() == intToTemp(21));
     assert(tempControl.beerSensor->readRawCached() == intToTemp(19));
     // A Tilt and an Inkbird are different hardware, and so is another Inkbird.
-    update(R"({"i":2,"c":1,"b":0,"f":5,"h":5,"a":"49:42:06:00:05:09","j":1.0})");
+    update(R"({"i":7,"c":1,"b":0,"f":5,"h":5,"a":"49:42:06:00:05:09","j":1.0})");
     assert(static_cast<InkbirdTempSensor&>(tempControl.fridgeSensor->sensor()).btAddress.toString() == "49:42:06:00:05:09");
 #endif
 }
@@ -492,7 +492,7 @@ static void calibration_changes_apply_without_stopping_the_cooler() {
     assert(live_objects == before);  // The old sensor is gone.
 
     // The same calibration on another probe is a different device.
-    update(onewire(2, DEVICE_CHAMBER_TEMP, beer_probe, R"(,"j":3)"));
+    update(onewire(5, DEVICE_CHAMBER_TEMP, beer_probe, R"(,"j":3)"));
     ow_scanner.devices.back().celsius = 5;
     assert(tempControl.fridgeSensor->sensor().read() == intToTemp(8));
 
@@ -503,7 +503,7 @@ static void calibration_changes_apply_without_stopping_the_cooler() {
     assert(tempControl.ambientSensor->read() == intToTemp(8));
 }
 
-static void same_device_can_move_to_another_slot() {
+static void same_device_can_move_to_a_free_slot() {
     start_chamber(20);
     update(R"({"i":7,"c":1,"b":0,"f":3,"h":1,"p":26,"x":true})");
     run(1);
@@ -513,21 +513,23 @@ static void same_device_can_move_to_another_slot() {
     assert(eepromManager.fetchDevice(0).deviceFunction == DEVICE_NONE);
     assert(eepromManager.fetchDevice(7).deviceFunction == DEVICE_CHAMBER_COOL);
 
-    // The slot it moves to may already do another job, which then ends.
+    // It cannot take the slot of a device that does another job.
     start_chamber(20);
+    const Actuator* heater = tempControl.heater;
     update(R"({"i":1,"c":1,"b":0,"f":3,"h":1,"p":26,"x":true})");
     run(1);
     assert(cooling() && relay_on(26) && relay_writes(26, false) == 0);
-    assert(tempControl.heater == &defaultActuator);
+    assert(tempControl.heater == heater);
     restart();
-    assert(eepromManager.fetchDevice(0).deviceFunction == DEVICE_NONE);
-    assert(eepromManager.fetchDevice(1).deviceFunction == DEVICE_CHAMBER_COOL);
+    assert(eepromManager.fetchDevice(0).deviceFunction == DEVICE_CHAMBER_COOL);
+    assert(eepromManager.fetchDevice(1).deviceFunction == DEVICE_CHAMBER_HEAT);
 }
 
 // A slot keeps the calibration of its last sensor in memory until it is saved, which must not matter to a relay.
 static void relay_in_a_slot_that_held_a_sensor() {
     start_chamber(20);
     update(onewire(5, DEVICE_CHAMBER_ROOM_TEMP, probe, R"(,"j":2)"));
+    update(onewire(5, DEVICE_NONE, probe));
     const std::string cooler_in_slot_5 = R"({"i":5,"c":1,"b":0,"f":3,"h":1,"p":27,"x":true})";
     update(cooler_in_slot_5);
     const Actuator* cooler = tempControl.cooler;
@@ -538,7 +540,7 @@ static void relay_in_a_slot_that_held_a_sensor() {
 // After a failed save, the saved device is not the one in use.
 static void compares_with_the_device_in_use() {
     start_chamber(20);
-    const std::string on_27 = R"({"i":0,"c":1,"b":0,"f":3,"h":1,"p":27,"x":true})";
+    const std::string on_27 = R"({"i":4,"c":1,"b":0,"f":3,"h":1,"p":27,"x":true})";
     assert(mkdir("./settings.tmp", 0700) == 0);  // Stops every save.
     update(on_27);
     assert(rmdir("./settings.tmp") == 0);
@@ -549,7 +551,7 @@ static void compares_with_the_device_in_use() {
     update(on_27);  // Trying again saves it, and has no reason to stop the cooler.
     run(1);
     assert(cooling() && relay_on(27) && relay_writes(27, false) == 0);
-    assert(read_file(0).find("\"p\":27") != std::string::npos);
+    assert(read_file(4).find("\"p\":27") != std::string::npos);
 
     assert(mkdir("./settings.tmp", 0700) == 0);
     update(cooler_on_pin);
@@ -559,6 +561,124 @@ static void compares_with_the_device_in_use() {
     seconds_until(cooling);
     run(2);
     assert(relay_on(27) && !relay_on(26));
+}
+
+// ---- Slots that are in use ----
+
+static const std::string in_each_slot[] = {
+    cooler_on_pin,
+    onewire(0, DEVICE_CHAMBER_TEMP, fridge_probe),
+    R"({"i":0,"c":1,"b":0,"f":3,"h":7,"a":"68:FF:7B:A0:3D:03","n":"01"})",
+#ifdef HAS_BLUETOOTH
+    R"({"i":0,"c":1,"b":0,"f":5,"h":5,"a":"49:42:06:00:05:08"})",
+    R"({"i":0,"c":1,"b":1,"f":9,"h":6,"a":"df:02:b9:9d:38:25"})",
+#endif
+};
+static const std::string other_hardware[] = {
+    R"({"i":0,"c":1,"b":0,"f":3,"h":1,"p":27,"x":true})",
+    R"({"i":0,"c":1,"b":0,"f":2,"h":1,"p":27,"x":true})",
+    onewire(0, DEVICE_CHAMBER_TEMP, beer_probe),
+    onewire(0, DEVICE_CHAMBER_ROOM_TEMP, beer_probe),
+    R"({"i":0,"c":1,"b":0,"f":3,"h":7,"a":"68:FF:7B:A0:3D:03","n":"02"})",
+    R"({"i":0,"c":1,"b":0,"f":3,"h":7,"a":"68:FF:7B:A0:3D:04","n":"01"})",
+#ifdef HAS_BLUETOOTH
+    R"({"i":0,"c":1,"b":0,"f":5,"h":5,"a":"49:42:06:00:05:09"})",
+    R"({"i":0,"c":1,"b":1,"f":9,"h":6,"a":"df:02:b9:9d:38:26"})",
+    // The same address, but another kind of sensor
+    R"({"i":0,"c":1,"b":0,"f":5,"h":6,"a":"49:42:06:00:05:08"})",
+#endif
+};
+
+static const void* running(int function) {
+    switch (function) {
+        case DEVICE_CHAMBER_COOL: return tempControl.cooler;
+        case DEVICE_CHAMBER_HEAT: return tempControl.heater;
+        case DEVICE_CHAMBER_TEMP: return &tempControl.fridgeSensor->sensor();
+        case DEVICE_BEER_TEMP: return &tempControl.beerSensor->sensor();
+        default: return tempControl.ambientSensor;
+    }
+}
+
+static void keeps_the_device_in_a_slot_that_is_in_use() {
+    for (const std::string& installed : in_each_slot) {
+        erase();
+        update(installed);
+        const std::string saved = read_file(0);
+        const int functions[] = {DEVICE_CHAMBER_COOL, DEVICE_CHAMBER_HEAT, DEVICE_CHAMBER_TEMP, DEVICE_BEER_TEMP, DEVICE_CHAMBER_ROOM_TEMP};
+        std::vector<const void*> before;
+        for (int function : functions) before.push_back(running(function));
+        const DeviceFunction job = eepromManager.fetchDevice(0).deviceFunction;
+        assert(job != DEVICE_NONE);
+#ifdef HAS_BLUETOOTH
+        const NimBLEAddress gravity = extendedSettings.tiltGravSensor;
+#endif
+
+        for (const std::string& definition : other_hardware) {
+            Log.warnings = 0;
+            const DeviceConfig kept = update(definition);
+            assert(Log.warnings == 1);
+            assert(kept.deviceFunction == job && kept.deviceHardware == eepromManager.fetchDevice(0).deviceHardware);
+            assert(read_file(0) == saved);
+            for (size_t i = 0; i < before.size(); ++i) assert(running(functions[i]) == before[i]);
+#ifdef HAS_BLUETOOTH
+            assert(extendedSettings.tiltGravSensor == gravity);
+#endif
+        }
+
+        // The slot is free again once the device is removed.
+        update(R"({"i":0,"c":0,"b":0,"f":0,"h":2,"a":"nonsense"})");
+        Log.warnings = 0;
+        for (const std::string& definition : other_hardware) {
+            update(definition);
+            assert(eepromManager.fetchDevice(0).deviceFunction != DEVICE_NONE && Log.warnings == 0);
+            update(R"({"i":0,"c":0,"b":0,"f":0})");
+            assert(eepromManager.fetchDevice(0).deviceFunction == DEVICE_NONE);
+        }
+    }
+}
+
+static void refused_device_does_not_stop_the_cooler() {
+    start_chamber(20);
+    for (const std::string& definition : other_hardware) update(definition);
+    run(1);
+    assert(cooling() && relay_on(26) && relay_writes(26, false) == 0);
+}
+
+static void device_can_be_changed_in_its_own_slot() {
+    start_chamber(20);
+    Log.warnings = 0;
+    update(onewire(2, DEVICE_CHAMBER_ROOM_TEMP, fridge_probe, R"(,"j":1.0)"));
+    assert(eepromManager.fetchDevice(2).deviceFunction == DEVICE_CHAMBER_ROOM_TEMP && eepromManager.fetchDevice(2).hw.calibration == 16);
+    assert(tempControl.ambientSensor->isConnected() && !tempControl.fridgeSensor->isConnected());
+    update(R"({"i":2,"c":1,"b":1,"f":9,"h":2,"a":")" + fridge_probe + "\"}");  // Takes the job of the probe in slot 3
+    assert(eepromManager.fetchDevice(2).beer == 1 && eepromManager.fetchDevice(3).deviceFunction == DEVICE_NONE);
+    update(R"({"i":1,"c":1,"b":0,"f":2,"h":1,"p":25,"x":false})");
+    assert(!eepromManager.fetchDevice(1).hw.invert);
+    update(R"({"i":1,"c":1,"b":0,"f":4,"h":1,"p":25,"x":false})");
+    assert(eepromManager.fetchDevice(1).deviceFunction == DEVICE_CHAMBER_LIGHT && tempControl.heater == &defaultActuator);
+
+    // Without an address the slot keeps the one it has.
+    update(R"({"i":2,"c":1,"b":0,"f":5,"h":2,"j":2.0})");
+    assert(tempControl.fridgeSensor->isConnected() && eepromManager.fetchDevice(2).hw.calibration == 32);
+    assert(read_file(2).find(fridge_probe) != std::string::npos);
+    assert(Log.warnings == 0);
+
+    // A slot that is free again has none to keep.
+    update(onewire(2, DEVICE_NONE, fridge_probe));
+    update(R"({"i":2,"c":1,"b":0,"f":5,"h":2})");
+    assert(read_file(2).find("\"a\":\"0000000000000000\"") != std::string::npos);
+}
+
+// A failed probe or relay is replaced by giving its job to another one.
+static void new_device_in_a_free_slot_takes_over_the_function() {
+    start_chamber(20);
+    connect_probe(probe, 15);
+    Log.warnings = 0;
+    update(onewire(5, DEVICE_CHAMBER_TEMP, probe));
+    update(R"({"i":6,"c":1,"b":0,"f":2,"h":1,"p":27,"x":true})");
+    assert(eepromManager.fetchDevice(2).deviceFunction == DEVICE_NONE && eepromManager.fetchDevice(1).deviceFunction == DEVICE_NONE);
+    assert(tempControl.fridgeSensor->sensor().read() == intToTemp(15));
+    assert(cooling() && relay_on(26) && Log.warnings == 0);
 }
 
 // ---- Calibration ----
@@ -653,9 +773,9 @@ static void calibration_does_not_drift() {
 #ifdef HAS_BLUETOOTH
     set_unit('F');
     update(R"({"i":3,"c":1,"b":1,"f":9,"h":6,"a":"df:02:b9:9d:38:25","j":-3.0})");
-    update(R"({"i":2,"c":1,"b":0,"f":5,"h":5,"a":"49:42:06:00:05:08","j":3.0})");
+    update(R"({"i":4,"c":1,"b":0,"f":5,"h":5,"a":"49:42:06:00:05:08","j":3.0})");
     restart();
-    assert(stored_calibration(3) == -27 && stored_calibration(2) == 27);
+    assert(stored_calibration(3) == -27 && stored_calibration(4) == 27);
 #endif
 }
 
@@ -722,7 +842,7 @@ static void output_is_replaced_before_it_is_deleted() {
     removed = tempControl.cooler;
     found_removed_cooler = false;
     Host::on_pin_write = [](int pin) { if (pin == 26 && tempControl.cooler == removed) found_removed_cooler = true; };
-    update(R"({"i":0,"c":1,"b":0,"f":3,"h":1,"p":27,"x":true})");
+    update(R"({"i":4,"c":1,"b":0,"f":3,"h":1,"p":27,"x":true})");
     Host::on_pin_write = nullptr;
     assert(!relay_on(26) && !found_removed_cooler);
 }
@@ -885,12 +1005,18 @@ int main() {
     glycol_pump_is_protected_too();
     unchanged_wireless_sensors_are_kept();
     calibration_changes_apply_without_stopping_the_cooler();
-    same_device_can_move_to_another_slot();
+    same_device_can_move_to_a_free_slot();
     relay_in_a_slot_that_held_a_sensor();
     compares_with_the_device_in_use();
     output_is_replaced_before_it_is_deleted();
     factory_reset_keeps_the_minimum_off_time();
     std::cout << "Device replacement passed\n";
+
+    keeps_the_device_in_a_slot_that_is_in_use();
+    refused_device_does_not_stop_the_cooler();
+    device_can_be_changed_in_its_own_slot();
+    new_device_in_a_free_slot_takes_over_the_function();
+    std::cout << "Slots in use passed\n";
 
     for (char unit : {'C', 'F'}) {
         every_calibration_survives_a_restart(unit);

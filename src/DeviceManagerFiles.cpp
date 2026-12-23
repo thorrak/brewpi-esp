@@ -1,4 +1,5 @@
 #include <ArduinoJson.h>
+#include <cstring>
 #include "DeviceManager.h"
 #include "EepromStructs.h"
 #include "ESPEepromAccess.h"
@@ -209,4 +210,5 @@ void DeviceConfig::setDefaults() {
     hw.deactivate = false;
 
     hw.calibration = 0;
+    memset(hw.address, 0, sizeof(hw.address));  // Or the next probe in this slot could get the address of the last one
 }
