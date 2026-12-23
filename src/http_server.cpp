@@ -341,63 +341,57 @@ void httpServer::processQueuedActions() {
 
 
 bool processUpdateModeJson(const JsonDocument& json, bool triggerUpstreamUpdate) {
-    uint8_t failCount = 0;
-    bool saveSettings = false;
+    // Check the whole request before changing anything, so that a refused one
+    // has no effect.
+    if (!json.is<JsonObjectConst>()) return false;
 
     // Temperature Control Mode
-    if(json[ModeUpdateKeys::mode].is<const char *>()) {
-        if (strlen(json[ModeUpdateKeys::mode]) == 1) {
-            char new_mode = json[ModeUpdateKeys::mode].as<const char *>()[0];
-            if (new_mode == Modes::fridgeConstant || new_mode == Modes::beerConstant || new_mode == Modes::beerProfile ||
-                new_mode == Modes::off || new_mode == Modes::test) {
-                if(new_mode != tempControl.getMode()) {
-                    tempControl.setMode(new_mode);
-                    Log.notice("Settings update, [newMode]:(%c) applied.\r\n", new_mode);
-                    saveSettings = true;
-                } else {
-                    Log.notice("Settings update, [newMode]:(%c) NOT applied - no change.\r\n", new_mode);
-                }
-            } else {
-                Log.warning("Settings update error, [newMode]:(%c) not valid.\r\n", new_mode);
-                failCount++;
-            }
+    char new_mode = tempControl.getMode();
+    if(!json[ModeUpdateKeys::mode].isUnbound()) {
+        const char* requested = json[ModeUpdateKeys::mode].as<const char*>();
+        if (!requested || strlen(requested) != 1) {
+            Log.warning("Settings update error, [newMode] not a valid type.\r\n");
+            return false;
+        }
+        new_mode = requested[0];
+        if (new_mode != Modes::fridgeConstant && new_mode != Modes::beerConstant && new_mode != Modes::beerProfile &&
+            new_mode != Modes::off && new_mode != Modes::test) {
+            Log.warning("Settings update error, [newMode]:(%c) not valid.\r\n", new_mode);
+            return false;
+        }
+    }
+
+    // Set Point. The other modes don't take one, so theirs is ignored. Without
+    // one the mode keeps its current setpoint, which may be unset.
+    const JsonVariantConst setpoint = json[ModeUpdateKeys::setpoint];
+    const bool updateSetpoint = !setpoint.isUnbound() &&
+        (new_mode == Modes::fridgeConstant || new_mode == Modes::beerConstant);
+    temperature newTemp;
+    if(updateSetpoint) {
+        char setpointText[16];
+        if(!SettingLoader::settingText(setpoint, 1, setpointText, sizeof(setpointText)) ||
+           !SettingLoader::parseSetpoint(setpointText, newTemp)) {
+            Log.warning("Settings update error, [setpoint] is not a temperature.\r\n");
+            return false;
+        }
+    }
+
+    if(new_mode != tempControl.getMode()) {
+        tempControl.setMode(new_mode);
+        Log.notice("Settings update, [newMode]:(%c) applied.\r\n", new_mode);
+    }
+
+    if(updateSetpoint) {
+        // Glycol mode runs Fridge Constant as Beer Constant
+        if(tempControl.getMode() == Modes::fridgeConstant) {
+            tempControl.setFridgeTemp(newTemp);
         } else {
-            Log.warning("Settings update error, [newMode]:(%s) not a valid type.\r\n", json[ModeUpdateKeys::mode].as<const char*>());
-            failCount++;
+            tempControl.setBeerTemp(newTemp);
         }
     }
 
-    // Set Point
-    if(json[ModeUpdateKeys::setpoint].is<double>()) {
-        if(tempControl.getMode() != Modes::fridgeConstant && tempControl.getMode() != Modes::beerConstant && tempControl.getMode() != Modes::beerProfile) {
-            Log.info("Settings update error, [setpoint]:(%s) current mode (%c) does not take a setpoint.\r\n", json[ModeUpdateKeys::setpoint].as<const char*>(), tempControl.getMode());
-        } else {
-            char modeString[16];
-            temperature newTemp;
-
-            if(!SettingLoader::settingText(json[ModeUpdateKeys::setpoint], 1, modeString, sizeof(modeString)) || !parseTemp(modeString, newTemp)) {
-                Log.warning("Settings update error, [setpoint] is not a temperature.\r\n");
-                failCount++;
-            } else if(tempControl.getMode() == Modes::fridgeConstant) {
-                tempControl.setFridgeTemp(newTemp);
-                saveSettings = true;
-            } else if(tempControl.getMode() == Modes::beerConstant || tempControl.getMode() == Modes::beerProfile) {
-                tempControl.setBeerTemp(newTemp);
-                saveSettings = true;
-            } else {
-                Log.error("Settings update error, [setpoint]:(%s) current mode (%c) does not take a setpoint (should never be reached).\r\n", modeString, tempControl.getMode());
-            }
-        }
-    }
-
-    if (failCount) {
-        Log.error("Error: Invalid upstream configuration.\r\n");
-    } else {
-        if(saveSettings == true) {
-            // TODO - Force upstream cascade/send
-        }
-    }
-    return failCount == 0;
+    // TODO - Force upstream cascade/send
+    return true;
 }
 
 

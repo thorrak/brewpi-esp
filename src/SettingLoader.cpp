@@ -261,13 +261,27 @@ void SettingLoader::processSettingKeypair(JsonPair kv) {
 }
 
 /**
+ * \brief Read a beer or fridge setpoint sent by a client
+ *
+ * Every setpoint from serial, HTTP and the upstream server comes through here,
+ * so limits on what may be set belong here.
+ *
+ * \param text - The temperature, in the configured unit unless it names one
+ * \param setpoint - Set to the temperature, or left alone if it is refused
+ * \return Whether the setpoint can be used
+ */
+bool SettingLoader::parseSetpoint(const char *text, temperature &setpoint) {
+  return parseTemp(text, setpoint);
+}
+
+/**
  * Set the target beer temperature
  * @param val - New temp value
  * @return false if it is not a temperature, in which case nothing changes
  */
 bool SettingLoader::setBeerSetting(const char *val) {
   temperature newTemp;
-  if (!parseTemp(val, newTemp))
+  if (!parseSetpoint(val, newTemp))
     return false;
 
   char annotation[128];
@@ -295,7 +309,7 @@ bool SettingLoader::setBeerSetting(const char *val) {
  */
 bool SettingLoader::setFridgeSetting(const char *val) {
   temperature newTemp;
-  if (!parseTemp(val, newTemp))
+  if (!parseSetpoint(val, newTemp))
     return false;
 
   if (tempControl.cs.mode == 'f') {

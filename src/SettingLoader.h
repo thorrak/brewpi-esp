@@ -21,11 +21,13 @@
 #pragma once
 
 #include "Brewpi.h"
+#include "TemperatureFormats.h"
 #include <ArduinoJson.h>
 
 class SettingLoader {
 public:
   static void processSettingKeypair(JsonPair kv);
+  static bool parseSetpoint(const char *text, temperature &setpoint);
   static bool setBeerSetting(const char *val);
   static bool setFridgeSetting(const char *val);
   static bool settingText(JsonVariantConst value, uint8_t decimals, char *text, size_t size);

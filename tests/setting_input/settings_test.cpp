@@ -261,6 +261,97 @@ static void http_constants_are_all_or_nothing() {
     for (const char* body : {"null", "[]", "42", "\"C\""}) assert(!constants(body) && snapshot() == before);
 }
 
+static bool mode(const std::string& text) { return put(processUpdateModeJson, text); }
+
+static void http_mode() {
+    // What the web page sends: always both keys, with 0 when the mode takes no setpoint.
+    start(Modes::off);
+    assert(mode("{\"newMode\":\"b\",\"setPoint\":20.5}"));
+    assert(tempControl.cs.mode == Modes::beerConstant && tempControl.cs.beerSetting == celsius(20.5));
+    assert(tempControl.cs.fridgeSetting == celsius(4));
+    assert(mode("{\"newMode\":\"f\",\"setPoint\":3}"));
+    assert(tempControl.cs.mode == Modes::fridgeConstant && tempControl.cs.fridgeSetting == celsius(3));
+    assert(tempControl.cs.beerSetting == celsius(20.5));
+    assert(mode("{\"newMode\":\"o\",\"setPoint\":0.0}"));
+    assert(tempControl.cs.mode == Modes::off);
+    assert(tempControl.cs.beerSetting == INVALID_TEMP && tempControl.cs.fridgeSetting == INVALID_TEMP);
+
+    // Zero is a temperature like any other when it is sent on purpose.
+    start(Modes::beerConstant);
+    assert(mode("{\"setPoint\":0}") && tempControl.cs.beerSetting == celsius(0));
+    // Only the setpoint of the current mode changes; numbers keep one decimal, text may name its unit.
+    start(Modes::fridgeConstant, 'F');
+    assert(mode("{\"setPoint\":68.04}") && tempControl.cs.beerSetting == celsius(12));
+    assert(std::abs(tempControl.cs.fridgeSetting - celsius(20)) <= 1);
+    assert(mode("{\"setPoint\":\"5.5 C\"}") && tempControl.cs.fridgeSetting == celsius(5.5));
+
+    // Fridge Constant becomes Beer Constant on glycol, and so does its setpoint.
+    start(Modes::off);
+    extendedSettings.glycol = true;
+    assert(mode("{\"newMode\":\"f\",\"setPoint\":18}"));
+    assert(tempControl.cs.mode == Modes::beerConstant && tempControl.cs.beerSetting == celsius(18));
+    assert(tempControl.cs.fridgeSetting == celsius(4));
+}
+
+static void http_mode_without_a_setpoint() {
+    for (char next : {Modes::beerConstant, Modes::fridgeConstant, Modes::beerProfile, Modes::test}) {
+        start(Modes::off);
+        assert(mode("{" + pair("newMode", std::string("\"") + next + "\"") + "}"));
+        assert(tempControl.cs.mode == next);
+        assert(tempControl.cs.beerSetting == celsius(12) && tempControl.cs.fridgeSetting == celsius(4));
+        // One that was never set stays unset, which holds the outputs off.
+        start(Modes::beerConstant);
+        assert(mode("{\"newMode\":\"o\"}") && mode("{" + pair("newMode", std::string("\"") + next + "\"") + "}"));
+        assert(tempControl.cs.beerSetting == INVALID_TEMP && tempControl.cs.fridgeSetting == INVALID_TEMP);
+    }
+    start();
+    const std::string before = snapshot();
+    assert(mode("{}") && snapshot() == before);
+}
+
+// Off, Beer Profile and the test mode do not take a setpoint from here, whatever came with the request.
+static void http_mode_ignores_a_setpoint_it_does_not_take() {
+    for (char next : {Modes::off, Modes::beerProfile, Modes::test}) {
+        for (std::string value : {"0", "20.5", "null", "\"\"", "\"abc\"", "[]", "{}", "true", "1e999"}) {
+            start(Modes::beerConstant);
+            assert(mode("{" + pair("setPoint", value) + "," + pair("newMode", std::string("\"") + next + "\"") + "}"));
+            const temperature beer = next == Modes::off ? INVALID_TEMP : celsius(12);
+            const temperature fridge = next == Modes::off ? INVALID_TEMP : celsius(4);
+            assert(tempControl.cs.mode == next && tempControl.cs.beerSetting == beer && tempControl.cs.fridgeSetting == fridge);
+            assert(mode("{" + pair("setPoint", value) + "}")); // And while already in that mode
+            assert(tempControl.cs.mode == next && tempControl.cs.beerSetting == beer && tempControl.cs.fridgeSetting == fridge);
+        }
+    }
+}
+
+static void http_mode_is_all_or_nothing() {
+    auto refuse = [](const std::string& body, char current) {
+        for (bool glycol : {false, true}) {
+            start(current);
+            extendedSettings.glycol = glycol;
+            const std::string before = snapshot();
+            if (mode(body) || snapshot() != before || tempControl.settings_writes) {
+                std::cerr << "applied or did not refuse " << body << " in mode " << current << "\n";
+                assert(false);
+            }
+        }
+    };
+    for (char current : {Modes::off, Modes::beerConstant, Modes::fridgeConstant, Modes::beerProfile, Modes::test}) {
+        for (const char* value : unusable) {
+            for (const char* next : {"\"b\"", "\"f\""})
+                refuse("{" + pair("newMode", next) + "," + pair("setPoint", value) + "}", current);
+            if (current == Modes::beerConstant || current == Modes::fridgeConstant)
+                refuse("{" + pair("setPoint", value) + "}", current);
+        }
+        for (const char* value : {"null", "1", "true", "\"\"", "\"x\"", "\"bf\"", "\"B\"", "[]", "[\"b\"]", "{}"}) {
+            refuse("{" + pair("newMode", value) + ",\"setPoint\":20}", current);
+            refuse("{" + pair("newMode", value) + "}", current);
+        }
+        for (const char* body : {"null", "[]", "42", "\"b\""}) refuse(body, current);
+    }
+    refuse("{\"newMode\":\"b\",\"setPoint\":true}", Modes::off);
+}
+
 int main() {
     serial_accepts_what_clients_send();
     serial_constants();
@@ -268,5 +359,9 @@ int main() {
     upstream_setpoints();
     http_constants();
     http_constants_are_all_or_nothing();
+    http_mode();
+    http_mode_without_a_setpoint();
+    http_mode_ignores_a_setpoint_it_does_not_take();
+    http_mode_is_all_or_nothing();
     std::cout << "Settings from clients: serial, upstream and HTTP values passed\n";
 }
