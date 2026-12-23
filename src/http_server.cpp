@@ -295,17 +295,33 @@ bool processDeviceUpdateJson(const JsonDocument& json, bool triggerUpstreamUpdat
         default:
             break;
     }
-    http_server.dev = DeviceManager::readJsonIntoDeviceDef(json);
-    http_server.device_definition_update_requested = true;
+    return http_server.queueDeviceDefinition(DeviceManager::readJsonIntoDeviceDef(json));
+}
+
+
+/**
+ * \brief Hand a device definition to the control loop
+ *
+ * \return False if too many are still waiting to be processed
+ */
+bool httpServer::queueDeviceDefinition(const DeviceDefinition& definition) {
+    const uint32_t queued = definitions_queued;
+    if(queued - definitions_processed >= DEFINITION_QUEUE_SIZE) {
+        Log.warning("Device definition refused - too many are waiting.\r\n");
+        return false;
+    }
+    queued_definitions[queued % DEFINITION_QUEUE_SIZE] = definition;
+    definitions_queued = queued + 1;
     return true;
 }
 
 
 void httpServer::processQueuedDeviceDefinition() {
     if (WaterTest::controlOwned()) return;
-    if(device_definition_update_requested) {
-        deviceManager.updateDeviceDefinition(dev);
-        device_definition_update_requested = false;
+    if(deviceDefinitionPending()) {
+        // Counted afterwards, so it stays pending until it has been applied
+        deviceManager.updateDeviceDefinition(queued_definitions[definitions_processed % DEFINITION_QUEUE_SIZE]);
+        definitions_processed++;
     }
 }
 
@@ -1032,7 +1048,7 @@ static esp_err_t water_test_action(httpd_req_t *req) {
     }
     bool accepted = false;
     if (strcmp(req->uri, "/api/water-test/start/") == 0) {
-        if (http_server.device_definition_update_requested || http_server.config_reset_requested ||
+        if (http_server.deviceDefinitionPending() || http_server.config_reset_requested ||
             http_server.restart_requested || http_server.wifi_reset_requested ||
             http_server.ota_update_requested) {
             error = "A configuration change is pending. Wait for it to finish before starting.";
