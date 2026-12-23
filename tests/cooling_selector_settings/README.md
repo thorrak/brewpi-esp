@@ -8,4 +8,5 @@ stubbed. It checks upgrade defaults, both selections surviving reload, omitted
 keys, selector-only updates, idempotence, and whole-request rejection of invalid
 selectors or supplied field types before any mode/display/flash effects. It also
 checks that saved minimum times follow the controller type across restarts, that
-bad files are repaired on load, and that custom times are kept.
+bad files are repaired on load, that custom times are kept, and that HTTP
+updates leave drawing to the control loop.

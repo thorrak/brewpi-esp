@@ -76,6 +76,7 @@ with tempfile.TemporaryDirectory(prefix="brewpi-selector-settings-") as temp:
     ]:
         source += definition(control, signature)
     source += definition(http, "bool processExtendedSettingsJson(")
+    source += definition(http, "void httpServer::processQueuedDisplayReinit()")
     source += definition(http, "void serveExtendedSettings(")
     source += definition(commands, "void CommandProcessor::processExtendedSettingsJson()")
     source += definition(commands, "void CommandProcessor::sendExtendedSettings()")

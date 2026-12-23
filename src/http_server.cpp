@@ -17,6 +17,7 @@
 #include "resetreasons.h"
 #include "http_server.h"
 #include "TempControl.h"
+#include "Display.h"
 #include "JsonMessages.h"
 #include "DeviceManager.h"
 #include "JsonKeys.h"
@@ -326,6 +327,20 @@ void httpServer::processQueuedDeviceDefinition() {
 }
 
 
+/**
+ * \brief Set the display up again after a change to its settings
+ *
+ * The control loop is the only task that may draw.
+ */
+void httpServer::processQueuedDisplayReinit() {
+    if(lcd_reinit_rqd.exchange(false)) {
+        display.init();
+        display.printStationaryText();
+        display.printState();
+    }
+}
+
+
 void httpServer::processQueuedActions() {
     if (WaterTest::controlOwned()) return;
     if(config_reset_requested) {
@@ -452,10 +467,15 @@ bool processExtendedSettingsJson(const JsonDocument& json, bool triggerUpstreamU
         }
     }
 
+    // The setters for the display settings draw, which only the control loop may
+    // do. Change the settings here and have the loop set the display up again.
+    bool reinitDisplay = false;
+
     // Large TFT flag
     if(json[ExtendedSettingsKeys::largeTFT].is<bool>()) {
         if(extendedSettings.largeTFT != json[ExtendedSettingsKeys::largeTFT].as<bool>()) {
-            extendedSettings.setLargeTFT(json[ExtendedSettingsKeys::largeTFT].as<bool>());
+            extendedSettings.largeTFT = json[ExtendedSettingsKeys::largeTFT].as<bool>();
+            reinitDisplay = true;
             saveSettings = true;
         }
     }
@@ -463,7 +483,8 @@ bool processExtendedSettingsJson(const JsonDocument& json, bool triggerUpstreamU
     // Invert TFT Flag
     if(json[ExtendedSettingsKeys::invertTFT].is<bool>()) {
         if(extendedSettings.invertTFT != json[ExtendedSettingsKeys::invertTFT].as<bool>()) {
-            extendedSettings.setInvertTFT(json[ExtendedSettingsKeys::invertTFT].as<bool>());
+            extendedSettings.invertTFT = json[ExtendedSettingsKeys::invertTFT].as<bool>();
+            reinitDisplay = true;
             saveSettings = true;
         }
     }
@@ -471,11 +492,12 @@ bool processExtendedSettingsJson(const JsonDocument& json, bool triggerUpstreamU
     // Reset Screen on Pin Toggle Flag
     if(json[ExtendedSettingsKeys::resetScreenOnPin].is<bool>()) {
         if(extendedSettings.resetScreenOnPin != json[ExtendedSettingsKeys::resetScreenOnPin].as<bool>()) {
-            extendedSettings.setResetScreenOnPin(json[ExtendedSettingsKeys::resetScreenOnPin].as<bool>());
+            extendedSettings.resetScreenOnPin = json[ExtendedSettingsKeys::resetScreenOnPin].as<bool>();
             saveSettings = true;
         }
     }
 
+    if(reinitDisplay) http_server.lcd_reinit_rqd = true;
 
 #ifdef HAS_BLUETOOTH
     // Tilt Gravity Sensor

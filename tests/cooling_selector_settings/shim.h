@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -48,12 +49,19 @@ extern MinTimes minTimes;
 
 struct Display {
     unsigned calls = 0;
-    void init() { ++calls; }
+    void (*while_starting)() = nullptr;
+    void init() { ++calls; if (while_starting) while_starting(); }
     void printStationaryText() { ++calls; }
     void printState() { ++calls; }
     void printAll() { ++calls; }
 };
 extern Display display;
+
+struct httpServer {
+    std::atomic<bool> lcd_reinit_rqd{false};
+    void processQueuedDisplayReinit();
+};
+extern httpServer http_server;
 
 struct PiLink {
     std::string incoming;

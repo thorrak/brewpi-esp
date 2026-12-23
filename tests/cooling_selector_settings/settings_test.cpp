@@ -10,6 +10,7 @@ TempControl tempControl;
 ExtendedSettings extendedSettings;
 MinTimes minTimes;
 Display display;
+httpServer http_server;
 PiLink piLink;
 Logger Log;
 
@@ -110,6 +111,47 @@ static void verify_partial_and_idempotent_updates() {
     assert(minTimes.MIN_SWITCH_TIME == 123);
     assert(min_times_writes == 1);
     assert(extendedSettings.glycolCoolingAlgorithm == Algorithm::PulseDose);
+}
+
+// Requests arrive on the HTTP task while the control loop may be drawing.
+static void verify_http_leaves_drawing_to_the_loop() {
+    const unsigned display_calls = display.calls;
+    for (const char *key : {"largeTFT", "invertTFT"}) {
+        for (const char *value : {"true", "false"}) {
+            http_server.lcd_reinit_rqd = false;
+            const std::string request = std::string("{\"") + key + "\":" + value + "}";
+            const std::string opposite = std::string("{\"") + key + "\":" + (*value == 't' ? "false" : "true") + "}";
+            assert(update(opposite));
+            http_server.lcd_reinit_rqd = false;
+            const unsigned writes = settings_writes;
+            assert(update(request));
+            assert(http_server.lcd_reinit_rqd && settings_writes == writes + 1);
+            http_server.lcd_reinit_rqd = false;
+            assert(update(request)); // No change, so nothing to redraw
+            assert(!http_server.lcd_reinit_rqd && settings_writes == writes + 1);
+        }
+    }
+    // The loop draws every second anyway, which is all this setting asks for.
+    assert(update(R"({"resetScreenOnPin":true})") && extendedSettings.resetScreenOnPin);
+    assert(update(R"({"resetScreenOnPin":false})") && !extendedSettings.resetScreenOnPin);
+    assert(update(R"({"glycolCoolingAlgorithm":"pulse_dose"})"));
+    assert(!http_server.lcd_reinit_rqd);
+    http_server.processQueuedDisplayReinit();
+    assert(display.calls == display_calls);
+
+    // Any number of changes is one redraw, with the last settings.
+    assert(update(R"({"largeTFT":true,"invertTFT":true})") && update(R"({"largeTFT":false})"));
+    assert(display.calls == display_calls);
+    http_server.processQueuedDisplayReinit();
+    assert(display.calls == display_calls + 3); // Set up, then the fixed text and the state
+    http_server.processQueuedDisplayReinit();
+    assert(display.calls == display_calls + 3);
+
+    // One that arrives while drawing is not lost.
+    display.while_starting = [] { display.while_starting = nullptr; assert(update(R"({"invertTFT":false})")); };
+    http_server.lcd_reinit_rqd = true;
+    http_server.processQueuedDisplayReinit();
+    assert(http_server.lcd_reinit_rqd && !extendedSettings.invertTFT);
 }
 
 static void verify_invalid_http_is_atomic() {
@@ -276,5 +318,6 @@ int main() {
     verify_min_times_follow_controller_type();
     verify_saved_times_are_repaired();
     verify_custom_times();
-    std::cout << "Cooling selector settings: defaults, persistence, partial HTTP updates, atomic rejection, Telnet, and minimum times passed\n";
+    verify_http_leaves_drawing_to_the_loop();
+    std::cout << "Cooling selector settings: defaults, persistence, partial HTTP updates, atomic rejection, Telnet, minimum times, and deferred drawing passed\n";
 }

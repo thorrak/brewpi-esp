@@ -349,6 +349,7 @@ if(bt_scanner.scanning_failed()) {
 #ifdef ENABLE_HTTP_INTERFACE
   // The webserver is now handled asynchronously, so we don't need to call handleClient() here
   http_server.processQueuedDeviceDefinition();  // Do this in the main loop to avoid issues with blocking to read DS18b20s
+  http_server.processQueuedDisplayReinit();
   // The upstream client performs blocking HTTP. Experiment timing and immutable
   // configuration must not depend on those requests or upstream commands.
   if (!WaterTest::controlOwned()) rest_handler.process();

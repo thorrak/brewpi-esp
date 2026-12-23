@@ -19,7 +19,7 @@ public:
 
     httpd_handle_t getHandle() const { return server_handle; }
 
-    bool lcd_reinit_rqd = false;
+    std::atomic<bool> lcd_reinit_rqd{false};
     bool restart_requested = false;
     bool name_reset_requested = false;
     bool wifi_reset_requested = false;
@@ -29,6 +29,7 @@ public:
     bool queueDeviceDefinition(const DeviceDefinition& definition);
     bool deviceDefinitionPending() const { return definitions_queued != definitions_processed; }
     void processQueuedDeviceDefinition();
+    void processQueuedDisplayReinit();
     void processQueuedActions();
 
     // JSON response/request helpers (public so handler templates can use them)
