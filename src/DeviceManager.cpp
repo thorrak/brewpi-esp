@@ -37,7 +37,6 @@
 #include "Actuator.h"
 #include "Sensor.h"
 #include "TempSensorDisconnected.h"
-#include "TempSensorExternal.h"
 #include "PiLink.h"
 #include "DeviceNameManager.h"
 #include <ArduinoJson.h>
@@ -107,22 +106,14 @@ public:
 
 
 bool DeviceManager::initOneWireBuses() {
-#if !BREWPI_SIMULATE
   // Bring up the scanner, which creates the bus and starts its worker task.
   // All subsequent OneWire I/O (enumeration, conversion, read) happens inside
   // the worker — no bus handle is exposed to the rest of the firmware.
   return ow_scanner.init(oneWirePin);
-#else
-  return true;
-#endif
 }
 
 bool DeviceManager::isValidOneWirePin(uint8_t pin) {
-#if !BREWPI_SIMULATE
   return pin == oneWirePin;
-#else
-  return false;
-#endif
 }
 
 
@@ -163,24 +154,11 @@ void* DeviceManager::createDevice(DeviceConfig& config, DeviceType dt)
 			break;
 		case DEVICE_HARDWARE_PIN:
 			if (dt==DEVICETYPE_SWITCH_SENSOR)
-			#if BREWPI_SIMULATE
-				return new ValueSensor<bool>(false);
-			#else
 				return new DigitalPinSensor(config.hw.pinNr, config.hw.invert);
-			#endif
 			else
-#if BREWPI_SIMULATE
-				return new ValueActuator();
-#else
-				// use hardware actuators even for simulator
 				return new DigitalPinActuator(config.hw.pinNr, config.hw.invert);
-#endif
 		case DEVICE_HARDWARE_ONEWIRE_TEMP:
-		#if BREWPI_SIMULATE
-			return new ExternalTempSensor(false);// initially disconnected, so init doesn't populate the filters with the default value of 0.0
-		#else
 			return new OneWireTempSensor(config.hw.address, config.hw.calibration);
-		#endif
 
 #ifdef HAS_BLUETOOTH
 		case DEVICE_HARDWARE_BLUETOOTH_INKBIRD:
@@ -373,9 +351,6 @@ void DeviceManager::installDevice(DeviceConfig& config)
 				ts->setSensor(s);
 				ts->init();
 			}
-#if BREWPI_SIMULATE
-			((ExternalTempSensor*)s)->setConnected(true);	// now connect the sensor after init is called
-#endif
 			break;
 		case DEVICETYPE_SWITCH_ACTUATOR:
 		case DEVICETYPE_SWITCH_SENSOR:
@@ -894,7 +869,6 @@ device_slot_t findHardwareDevice(DeviceConfig& find)
  */
 inline void DeviceManager::readTempSensorValue(DeviceHardware hw_type, DeviceConfig::Hardware hw, char* out)
 {
-#if !BREWPI_SIMULATE
 	temperature temp = INVALID_TEMP;
 
 	if(hw_type == DEVICE_HARDWARE_ONEWIRE_TEMP) {
@@ -914,9 +888,6 @@ inline void DeviceManager::readTempSensorValue(DeviceHardware hw_type, DeviceCon
 #endif
 
 	tempToString(out, temp, 3, 9);
-#else
-	strcpy(out, "0.00");
-#endif
 }
 
 
@@ -1004,7 +975,6 @@ void DeviceManager::enumeratePinDevices(EnumerateHardware& h, EnumDevicesCallbac
  */
 void DeviceManager::enumerateOneWireDevices(EnumerateHardware& h, EnumDevicesCallback callback, JsonDocument* doc)
 {
-#if !BREWPI_SIMULATE
 	// Filter by pin if specified: we only have a single bus on oneWirePin.
 	if (h.pin != -1 && h.pin != oneWirePin) return;
 
@@ -1017,7 +987,6 @@ void DeviceManager::enumerateOneWireDevices(EnumerateHardware& h, EnumDevicesCal
 		addressToBytes(rec.deviceAddress, config.hw.address);
 		handleEnumeratedDevice(config, h, callback, doc);
 	});
-#endif
 }
 
 

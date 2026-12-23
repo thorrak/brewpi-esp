@@ -190,7 +190,7 @@ void SpiLcd::resetBacklightTimer(){
 }
 
 void SpiLcd::updateBacklight(){
-	bool backLightOutput = BREWPI_SIMULATE || ticks.timeSince(_backlightTime) > BACKLIGHT_AUTO_OFF_PERIOD;
+	bool backLightOutput = ticks.timeSince(_backlightTime) > BACKLIGHT_AUTO_OFF_PERIOD;
 	bitWrite(_spiByte, LCD_SHIFT_BACKLIGHT, backLightOutput); // 1=OFF, 0=ON	
 }
 

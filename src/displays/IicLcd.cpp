@@ -345,8 +345,8 @@ void IIClcd::resetBacklightTimer() {
 
 void IIClcd::updateBacklight() {
 	// True = OFF, False = ON
-#if BACKLIGHT_AUTO_OFF_PERIOD > 0 || BREWPI_SIMULATE
-	bool backLightOutput = BREWPI_SIMULATE || ticks.timeSince(_backlightTime) > BACKLIGHT_AUTO_OFF_PERIOD;
+#if BACKLIGHT_AUTO_OFF_PERIOD > 0
+	bool backLightOutput = ticks.timeSince(_backlightTime) > BACKLIGHT_AUTO_OFF_PERIOD;
 #else
 	bool backLightOutput = toggleBacklight;
 #endif

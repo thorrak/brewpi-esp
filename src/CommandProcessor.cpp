@@ -38,10 +38,6 @@
 #include "ESP_BP_WiFi.h"
 #include "WaterTest.h"
 
-#if BREWPI_SIMULATE == 1
-#include "Simulator.h"
-#endif
-
 extern void handleReset();
 
 /**
@@ -165,16 +161,6 @@ void CommandProcessor::receiveCommand() {
     case 'W': // WiFi connection info
       wifiInfo();
       break;
-
-#if BREWPI_SIMULATE == 1
-    case 'Y':
-      simulator.printSettings();
-      break;
-
-    case 'y':
-      simulator.parseSettings();
-      break;
-#endif
 
     case 'X': // Set extended settings
       processExtendedSettingsJson();

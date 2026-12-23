@@ -2,7 +2,6 @@
 #include <cstddef>
 #include <cstdint>
 
-#define BREWPI_SIMULATE 0
 #define BACKLIGHT_AUTO_OFF_PERIOD 0
 #define IIC_SDA 21
 #define IIC_SCL 22

@@ -74,16 +74,6 @@
 #define BREWPI_LOG_DEBUG 0
 #endif
 
-/**
- * \def BREWPI_EMULATE
- * \brief Enable virtual hardware
- * This flag virtualizes as much of the hardware as possible, so the code can be run in the AvrStudio simulator, which
- * only emulates the microcontroller, not any attached peripherals.
- */
-#ifndef BREWPI_EMULATE
-#define BREWPI_EMULATE 0
-#endif
-
 #ifndef TEMP_SENSOR_CASCADED_FILTER
 #define TEMP_SENSOR_CASCADED_FILTER 1
 #endif
@@ -95,15 +85,6 @@
 #ifndef FAST_DIGITAL_PIN 
 #define FAST_DIGITAL_PIN 0
 #endif
-
-/**
- * Enable the simulator. Real sensors/actuators are replaced with simulated versions. In particular, the values reported by
- * temp sensors are based on a model of the fridge/beer.
- */
-#ifndef BREWPI_SIMULATE
-#define BREWPI_SIMULATE 0
-#endif
-
 
 /**
  * Enable the LCD menu.
@@ -161,10 +142,6 @@
 #else
 	#define BREWPI_ROTARY_ENCODER 1
 #endif	
-#endif
-
-#ifndef BREWPI_EEPROM_HELPER_COMMANDS
-#define BREWPI_EEPROM_HELPER_COMMANDS BREWPI_DEBUG || BREWPI_SIMULATE
 #endif
 
 /**

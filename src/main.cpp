@@ -22,8 +22,6 @@
 #include "RotaryEncoder.h"
 #include "Buzzer.h"
 #include "TempSensor.h"
-#include "TempSensorMock.h"
-#include "TempSensorExternal.h"
 #include "Ticks.h"
 #include "Sensor.h"
 #include "SettingsManager.h"
@@ -47,10 +45,6 @@
 #include <nvs_flash.h>
 #include <esp_netif.h>
 #include <esp_event.h>
-
-#if BREWPI_SIMULATE
-#include "Simulator.h"
-#endif
 
 /**
  * \file brewpi-esp8266.cpp
@@ -137,7 +131,6 @@ void printPrefix(ThorPrint* _logOutput, int logLevel) {
  *
  * - Start up the filesystem
  * - Initialize the display
- * - If in simulation mode, bootstrap the simulator
  * - Start the PiLink connection (either tcp socket or serial, depending on compile time configuration)
  */
 void setup()
@@ -233,13 +226,6 @@ void setup()
 	settingsManager.loadSettings();  // Also fully loads devices
   WaterTest::tick();
 
-#if BREWPI_SIMULATE
-	simulator.step();
-	// initialize the filters with the assigned initial temp value
-	tempControl.beerSensor->init();
-	tempControl.fridgeSensor->init();
-#endif
-
 	// Once the WiFi and piLink are initialized, we want to display a screen with connection information
   display_connect_info_and_create_callback();
 
@@ -274,11 +260,9 @@ void brewpiLoop()
   // Setup also calls tick once. Background work is enabled only once the real
   // control loop and sensor worker have stacks. Give a failed scanner startup
   // first access to available memory before allowing an upload to allocate it.
-#if !BREWPI_SIMULATE
   ow_scanner.retry_if_stopped(oneWirePin);
   if (ow_scanner.is_running())
-#endif
-  WaterTest::startBackgroundServices();
+    WaterTest::startBackgroundServices();
   WaterTest::tick();
 	static unsigned long lastUpdate = 0;
 	uint8_t oldState;
@@ -360,19 +344,13 @@ if(bt_scanner.scanning_failed()) {
 
 
 /**
- * \brief Main execution loop
- *
- * This dispatches to brewpiLoop(), or if we're in simulation mode simulateLoop()
+ * \brief Record that the control loop is alive, then run one pass of it
  */
 void loop() {
 	RuntimeHealth::lastLoopUs.store(esp_timer_get_time(), std::memory_order_relaxed);
 	RuntimeHealth::loopIterations.fetch_add(1, std::memory_order_relaxed);
 	RuntimeHealth::loopStarted.store(true, std::memory_order_relaxed);
-#if BREWPI_SIMULATE
-	simulateLoop();
-#else
 	brewpiLoop();
-#endif
 }
 
 // Longest time between two passes of the control loop before the board restarts.

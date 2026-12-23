@@ -29,7 +29,6 @@
 #include "PiLink.h"
 #include "TempSensor.h"
 #include "Ticks.h"
-#include "TempSensorMock.h"
 #include "EepromManager.h"
 #include "TempSensorDisconnected.h"
 #include "RotaryEncoder.h"
@@ -418,11 +417,7 @@ uint16_t TempControl::timeSinceIdle(){
  */
 void TempControl::loadDefaultSettings(){
     cs.setDefaults();
-#if BREWPI_EMULATE
-	setMode(Modes::beerConstant);
-#else	
 	setMode(Modes::off);
-#endif	
 }
 
 /**

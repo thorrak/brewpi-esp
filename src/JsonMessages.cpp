@@ -12,7 +12,7 @@
 void versionInfoJson(JsonDocument &doc) {
   // v version
   // s shield type
-  // y: simulator
+  // y: simulator (always 0)
   // b: board
   // e: 
 
@@ -20,7 +20,7 @@ void versionInfoJson(JsonDocument &doc) {
   doc["n"] = Config::Version::git_rev;
   doc["c"] = Config::Version::git_tag;
   doc["s"] = BREWPI_STATIC_CONFIG;
-  doc["y"] = BREWPI_SIMULATE;
+  doc["y"] = 0;
   doc["b"] = (int)BREWPI_BOARD;
   doc["l"] = BREWPI_LOG_MESSAGES_VERSION;
   doc["e"] = FIRMWARE_REVISION;
@@ -76,10 +76,6 @@ void printTemperaturesJson(JsonDocument &doc, const char *beerAnnotation, const 
     // }
 
     doc["State"] = tempControl.getState();
-
-#if BREWPI_SIMULATE
-    doc["Time"] = ticks.millis() / 1000;
-#endif
 }
 
 void printTemperaturesJson(JsonDocument &doc, const char *beerAnnotation, const char *fridgeAnnotation) {

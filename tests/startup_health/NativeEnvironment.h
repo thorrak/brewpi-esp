@@ -21,7 +21,6 @@ constexpr int ESP_LOG_ERROR = 0, pdPASS = 1, portMAX_DELAY = -1;
 constexpr int TEMP_FIXED_POINT_BITS = 9, C_OFFSET = 0;
 constexpr int DEVICE_DISCONNECTED_RAW = -32768;
 constexpr int DS18B20_RESOLUTION_12B = 12;
-#define BREWPI_SIMULATE 0
 #define CONFIG_LWIP_MAX_SOCKETS 16
 #define pdMS_TO_TICKS(value) (value)
 #define portNUM_PROCESSORS (Native::coreCount)

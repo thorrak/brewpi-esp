@@ -22,7 +22,6 @@
 #include "SettingsManager.h"
 #include "TempControl.h"
 #include "PiLink.h"
-#include "TempSensorExternal.h"
 
 void SettingsManager::loadSettings()
 {
@@ -40,32 +39,6 @@ void SettingsManager::loadSettings()
 
 		logWarning(WARNING_START_IN_SAFE_MODE);
 	}
-	
-	#if (BREWPI_SIMULATE)
-	{
-		logDebug("Setting up simulator devices.");
-		
-		// temp sensors are special in the simulator - make sure they are set up even if not
-		// configured in the eeprom
-		DeviceConfig cfg;
-		cfg.deviceHardware = DEVICE_HARDWARE_ONEWIRE_TEMP;	
-		cfg.chamber = 1;
-		cfg.deviceFunction = DEVICE_CHAMBER_ROOM_TEMP;	
-		deviceManager.uninstallDevice(cfg);
-		deviceManager.installDevice(cfg);
-
-		cfg.deviceFunction = DEVICE_CHAMBER_TEMP;
-		deviceManager.uninstallDevice(cfg);
-		deviceManager.installDevice(cfg);
-
-		cfg.beer = 1;
-		cfg.deviceFunction = DEVICE_BEER_TEMP;
-		deviceManager.uninstallDevice(cfg);
-		deviceManager.installDevice(cfg);
-		
-	}
-	#endif		
-	
 }
 
 SettingsManager settingsManager;

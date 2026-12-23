@@ -30,7 +30,7 @@
  * @{
  */
 
-#if BREWPI_EMULATE || !BREWPI_LCD
+#if !BREWPI_LCD
 #include "NullLcdDriver.h"
 	typedef NullLcdDriver LcdDriver;
 #elif defined(BREWPI_OLED)
