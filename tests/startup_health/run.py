@@ -61,7 +61,8 @@ def main():
         binary = build / "test"
         subprocess.run([os.environ.get("CXX", "c++"), "-std=c++17", "-Wall", "-Wextra", "-Werror",
                         "-I" + str(headers), str(cpp), "-o", str(binary)], check=True)
-        for scenario in ("loop_normal", "loop_fallback", "mutex_failure", "bus_failure", "worker_failure",
+        for scenario in ("loop_normal", "loop_fallback", "loop_normal_single_core",
+                         "loop_fallback_single_core", "mutex_failure", "bus_failure", "worker_failure",
                          "live_worker", "health_read_only"):
             subprocess.run([str(binary), scenario], check=True)
     print("Startup allocation, scanner retry and read-only health regressions passed.")

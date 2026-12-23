@@ -1,8 +1,10 @@
 int main(int argc, char** argv) {
     assert(argc == 2);
     const std::string scenario = argv[1];
-    if (scenario == "loop_normal" || scenario == "loop_fallback") {
-        Native::failLoop = scenario == "loop_fallback";
+    if (scenario == "loop_normal" || scenario == "loop_fallback" ||
+        scenario == "loop_normal_single_core" || scenario == "loop_fallback_single_core") {
+        Native::failLoop = scenario.find("fallback") != std::string::npos;
+        if (scenario.find("single_core") != std::string::npos) Native::coreCount = 1;
         Native::stopAfterDelays = 3;
         if (!Native::failLoop) {
             app_main();
@@ -17,6 +19,7 @@ int main(int argc, char** argv) {
         const auto state = RuntimeHealth::snapshot();
         assert(state.loopStarted && state.loopIterations == 3 && Native::loopCalls == 3);
         assert(state.loopTaskFallback == Native::failLoop);
+        assert(Native::loopCore == Native::coreCount - 1);
         assert(state.lastLoopUs == Native::now - 10000);
         return 0;
     }

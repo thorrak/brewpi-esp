@@ -407,7 +407,7 @@ extern "C" void app_main(void) {
         nullptr,
         1,
         nullptr,
-        1  // Core 1 = app core
+        portNUM_PROCESSORS - 1  // App core. The S2 only has core 0; FreeRTOS asserts on any other.
     );
     if (created != pdPASS) {
         RuntimeHealth::loopTaskFallback.store(true, std::memory_order_relaxed);

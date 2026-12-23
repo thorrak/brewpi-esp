@@ -24,6 +24,7 @@ constexpr int DS18B20_RESOLUTION_12B = 12;
 #define BREWPI_SIMULATE 0
 #define CONFIG_LWIP_MAX_SOCKETS 16
 #define pdMS_TO_TICKS(value) (value)
+#define portNUM_PROCESSORS (Native::coreCount)
 #define ESP_ERROR_CHECK(value) assert((value) == ESP_OK)
 template <typename... T> void ignored_log(T...) {}
 #define ESP_LOGW(...) ignored_log(__VA_ARGS__)
@@ -41,6 +42,7 @@ bool failHttpClientList = false;
 void (*worker)(void*) = nullptr;
 void* workerArgument = nullptr;
 void (*loopTask)(void*) = nullptr;
+int coreCount = 2, loopCore = -1;
 }
 struct HttpServerStub {
     void *getHandle() const { return reinterpret_cast<void*>(6); }
@@ -73,8 +75,12 @@ BaseType_t xTaskCreate(void (*task)(void*), const char*, unsigned stack, void* a
     return pdPASS;
 }
 BaseType_t xTaskCreatePinnedToCore(void (*task)(void*), const char*, unsigned stack, void*,
-                                  unsigned, TaskHandle_t*, unsigned) {
+                                  unsigned, TaskHandle_t*, BaseType_t core) {
     assert(Native::setupCalls == 1 && stack == 8192);
+    // FreeRTOS asserts here, before allocating, so an invalid core is a panic
+    // at boot and not a failure that the caller can handle.
+    assert(core >= 0 && core < Native::coreCount);
+    Native::loopCore = core;
     if (Native::failLoop) return 0;
     Native::loopTask = task;
     return pdPASS;
