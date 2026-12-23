@@ -89,49 +89,27 @@ void restHandler::apply_pending_messages() {
 
 bool restHandler::ack_next_pending_message() {
     // Send one HTTP PATCH per call, in priority order. Returns true if an ack was sent.
-    if(pending_acks.reset_eeprom) {
-        set_message_processed(RestMessagesKeys::reset_eeprom);
-        pending_acks.reset_eeprom = false;
-        return true;
-    }
-    if(pending_acks.default_cc) {
-        set_message_processed(RestMessagesKeys::default_cc);
-        pending_acks.default_cc = false;
-        return true;
-    }
-    if(pending_acks.default_cs) {
-        set_message_processed(RestMessagesKeys::default_cs);
-        pending_acks.default_cs = false;
-        return true;
-    }
-    if(pending_acks.updated_cs) {
-        set_message_processed(RestMessagesKeys::updated_cs);
-        pending_acks.updated_cs = false;
-        return true;
-    }
-    if(pending_acks.updated_cc) {
-        set_message_processed(RestMessagesKeys::updated_cc);
-        pending_acks.updated_cc = false;
-        return true;
-    }
-    if(pending_acks.updated_mt) {
-        set_message_processed(RestMessagesKeys::updated_mt);
-        pending_acks.updated_mt = false;
-        return true;
-    }
-    if(pending_acks.updated_devices) {
-        set_message_processed(RestMessagesKeys::updated_devices);
-        pending_acks.updated_devices = false;
-        return true;
-    }
-    if(pending_acks.updated_es) {
-        set_message_processed(RestMessagesKeys::updated_es);
-        pending_acks.updated_es = false;
-        return true;
-    }
-    if(pending_acks.refresh_config) {
-        set_message_processed(RestMessagesKeys::refresh_config);
-        pending_acks.refresh_config = false;
+    static constexpr struct { const char *key; bool restMessages::*flag; } acks[] = {
+        { RestMessagesKeys::reset_eeprom,    &restMessages::reset_eeprom },
+        { RestMessagesKeys::default_cc,      &restMessages::default_cc },
+        { RestMessagesKeys::default_cs,      &restMessages::default_cs },
+        { RestMessagesKeys::updated_cs,      &restMessages::updated_cs },
+        { RestMessagesKeys::updated_cc,      &restMessages::updated_cc },
+        { RestMessagesKeys::updated_mt,      &restMessages::updated_mt },
+        { RestMessagesKeys::updated_devices, &restMessages::updated_devices },
+        { RestMessagesKeys::updated_es,      &restMessages::updated_es },
+        { RestMessagesKeys::refresh_config,  &restMessages::refresh_config },
+    };
+
+    for (const auto &ack : acks) {
+        if (!(pending_acks.*ack.flag))
+            continue;
+
+        // Keep a failed ack, or the server would send the same message again
+        const bool accepted = set_message_processed(ack.key);
+        if (accepted)
+            pending_acks.*ack.flag = false;
+        record_attempt(ack_retry, accepted);
         return true;
     }
     return false;
@@ -223,7 +201,7 @@ bool restHandler::fetch_and_apply_config() {
 
         if((doc["success"].is<bool>() && doc["success"].as<bool>() == false) || !doc["config"].is<JsonObject>()) {
             Log.warning("Error retrieving full config: ");
-            Log.warningln(doc["message"].as<const char *>());
+            Log.warningln(doc["message"] | "no reason given");
             needs_config_fetch = false;
             return false;
         }
@@ -273,10 +251,11 @@ bool restHandler::fetch_and_apply_config() {
 
 void restHandler::load_devices_from_array(JsonArray &root) {
     // Process
-    for (JsonDocument kv : root) {
+    for (JsonVariant item : root) {
         Log.verboseln("Processing device");
         DeviceDefinition dev;
-        // JsonDocument doc;
+        JsonDocument kv;
+        kv.set(item);
 
         // serializeJsonPretty(kv, Serial);  // Print the received JSON to the console
         // piLink.receiveJsonMessage(doc);                                   // Read the JSON off the line from the Pi

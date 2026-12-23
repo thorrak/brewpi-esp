@@ -95,6 +95,22 @@ void restHandler::get_useragent(char *ua, size_t size) {
 }
 
 
+void restHandler::record_reply() {
+    if (server_replied)
+        server_retry.succeeded();
+    else
+        server_retry.failed(rest_millis());
+}
+
+void restHandler::record_attempt(RetryBackoff &retry, bool successful) {
+    if (successful)
+        retry.succeeded();
+    else
+        retry.failed(rest_millis());
+    record_reply();
+}
+
+
 void restHandler::process() {
     if (!configured_for_fermentrack_rest())
         return;
@@ -117,34 +133,42 @@ void restHandler::process() {
     // P2: Status sends — highest data priority, most frequent
     if (status_send_due()) {
         send_status();
+        // A failed push does not add to the wait below. If only status pushes fail, the rest must still get a turn.
+        if (server_replied)
+            server_retry.succeeded();
         return;
     }
 
+    if (server_retry.waiting(rest_millis()))
+        return;
+
     // P3: Fetch messages from server (when status response indicated messages exist)
-    if (messages_pending_on_server) {
-        get_messages(false);
+    if (messages_pending_on_server && !message_fetch_retry.waiting(rest_millis())) {
+        record_attempt(message_fetch_retry, get_messages(false));
         return;
     }
 
     // P4: Acknowledge processed messages — one HTTP PATCH per call
-    if (ack_next_pending_message()) {
+    if (!ack_retry.waiting(rest_millis()) && ack_next_pending_message()) {
         return;
     }
 
     // P5: Fetch updated config from server (triggered by updated_cs/cc/mt/devices messages)
-    if (needs_config_fetch) {
-        fetch_and_apply_config();
+    if (needs_config_fetch && !config_fetch_retry.waiting(rest_millis())) {
+        record_attempt(config_fetch_retry, fetch_and_apply_config());
         return;
     }
 
     // P6: Full config send (fetch messages first on one call, send on the next)
-    if (full_config_send_due()) {
+    // Not while an update may be waiting on the server, because this overwrites it with the values in use here.
+    if (full_config_send_due() && !messages_pending_on_server && !needs_config_fetch) {
         if (!prefetch_messages_done) {
-            get_messages(true);
+            record_attempt(message_fetch_retry, get_messages(true));
             prefetch_messages_done = true;
             return;
         }
         send_full_config();
+        record_reply();
         prefetch_messages_done = false;
         return;
     }
@@ -158,6 +182,8 @@ sendResult restHandler::send_json_str(std::string &payload, const char *url, htt
 sendResult restHandler::send_json_str(std::string &payload, const char *url, std::string &response, httpMethod method) {
     char userAgent[128];
     sendResult result;
+
+    server_replied = false;
 
     if (!bp_wifi_is_connected()) {
         Log.warning("send_json_str: Wifi not connected, skipping send.\r\n");
@@ -210,6 +236,7 @@ sendResult restHandler::send_json_str(std::string &payload, const char *url, std
     esp_err_t err = esp_http_client_perform(client);
 
     if (err == ESP_OK) {
+        server_replied = true;
         int status_code = esp_http_client_get_status_code(client);
         response.assign(response_buf, response_ctx.bytes_received);
 
@@ -518,20 +545,26 @@ bool restHandler::send_status() {
         }
 
         if(doc["updated_setpoint"].is<const char *>()) {
+            const temperature oldFridgeSetting = tempControl.cs.fridgeSetting;
+            const temperature oldBeerSetting = tempControl.cs.beerSetting;
+
             switch(tempControl.cs.mode) {
                 case Modes::fridgeConstant:
                     SettingLoader::setFridgeSetting(doc["updated_setpoint"].as<const char *>());
-                    force_status_send = true;  // Trigger a send to update the LCD
                     break;
                 case Modes::beerConstant:
                 case Modes::beerProfile:
                     SettingLoader::setBeerSetting(doc["updated_setpoint"].as<const char *>());
                     Log.info("Received updated setpoint \"%s\"\r\n", doc["updated_setpoint"].as<const char *>());
-                    force_status_send = true;  // Trigger a send to update the LCD
                     break;
                 default:
                     break;
             }
+
+            // Trigger a send to update the LCD. During a profile every reply carries the setpoint, so sending
+            // each time would push status without a pause and nothing else would get a turn.
+            if(tempControl.cs.fridgeSetting != oldFridgeSetting || tempControl.cs.beerSetting != oldBeerSetting)
+                force_status_send = true;
         }
 
     }
@@ -600,6 +633,9 @@ bool restHandler::get_messages(bool override=false) {
                 messages.restart_device = doc[RestMessagesKeys::messages][RestMessagesKeys::restart_device].as<bool>();
             if(doc[RestMessagesKeys::messages][RestMessagesKeys::refresh_config].is<bool>())
                 messages.refresh_config = doc[RestMessagesKeys::messages][RestMessagesKeys::refresh_config].as<bool>();
+        } else {
+            Log.warning("get_messages: No messages in the reply.\r\n");
+            return false;
         }
 
     }
@@ -630,10 +666,7 @@ bool restHandler::set_message_processed(const char* message_type_key) {
         serializeJson(doc, payload);
     }
 
-    send_json_str(payload, url, response, httpMethod::HTTP_PATCH);
-
-    // TODO - parse the response and make sure it was successful
-
-    return true;
+    // Fermentrack answers with an HTTP error if it did not clear the flag
+    return send_json_str(payload, url, response, httpMethod::HTTP_PATCH) == sendResult::success;
 }
 

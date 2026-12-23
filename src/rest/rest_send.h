@@ -13,6 +13,8 @@
 // TODO - Make LCD_PUSH_DELAY configurable
 #define LCD_PUSH_DELAY              (25)            // 25 second delay on pushing LCD data to the endpoint
 #define REGISTER_DEVICE_DELAY   LCD_PUSH_DELAY      // 30 second delay on reattempting if unregistered
+#define RETRY_DELAY_MIN             (5)             // Seconds to wait after a first failure. Doubles with each one after that...
+#define RETRY_DELAY_MAX             LCD_PUSH_DELAY  // ...up to this
 
 
 namespace UpstreamAPIEndpoints {
@@ -69,6 +71,25 @@ public:
 
 };
 
+/**
+ * \brief Spaces out attempts at something that keeps failing
+ */
+class RetryBackoff
+{
+    uint32_t failed_at_ms = 0;
+    uint32_t delay_ms = 0;  // 0 if the last attempt worked
+
+public:
+    // The subtraction stays right when the millisecond counter rolls over
+    bool waiting(uint32_t now_ms) const { return delay_ms != 0 && now_ms - failed_at_ms < delay_ms; }
+    void succeeded() { delay_ms = 0; }
+    void failed(uint32_t now_ms) {
+        failed_at_ms = now_ms;
+        delay_ms = delay_ms == 0 ? RETRY_DELAY_MIN * 1000 : delay_ms * 2;
+        if (delay_ms > RETRY_DELAY_MAX * 1000) delay_ms = RETRY_DELAY_MAX * 1000;
+    }
+};
+
 class restHandler
 {
     enum class httpMethod {
@@ -121,6 +142,16 @@ private:
     bool status_send_due();
     bool full_config_send_due();
     bool register_attempt_due();
+
+    // Failed requests. Each kind waits on its own, so one that keeps failing does not hold up the others.
+    RetryBackoff message_fetch_retry;
+    RetryBackoff ack_retry;
+    RetryBackoff config_fetch_retry;
+    // No reply at all. An attempt then stops temperature control until it times out, so everything but the status push waits.
+    RetryBackoff server_retry;
+    bool server_replied = true;  // Whether the last request got a reply, even a bad one
+    void record_reply();
+    void record_attempt(RetryBackoff &retry, bool successful);
 
     // Message state
     bool messages_pending_on_server = false;
