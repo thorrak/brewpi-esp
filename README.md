@@ -1,12 +1,12 @@
 # BrewPi-ESP
-An implementation of the BrewPi firmware on the ESP8266, ESP32, and ESP32-S2 with additional, added features
+An implementation of the BrewPi firmware on the ESP32 and ESP32-S2 with additional, added features
 
 ## Introduction
 BrewPi provides a temperature controller which uses PID algorithms to tightly control a fermenting beer's temperature -- meaning that you can in many cases control the temperature of your fermenting beer to within _one tenth of a degree_. It was originally designed by Elco Jacobs, and used an Arduino running the BrewPi firmware to measure temperatures and toggle heating/cooling, paired with a Raspberry Pi to receive & graph temperature changes over time.
 
-This project ports the BrewPi firmware to the ESP8266, ESP32, and ESP32-S2 controllers, eliminating the need for an Arduino. It is compatible with [Fermentrack 2/Fermentrack.net](https://www.fermentrack.net/), [legacy Fermentrack](http://www.fermentrack.com/) and [BrewPi-Remix](https://www.brewpiremix.com/) - the latter two of which can be installed on a Raspberry Pi to capture/graph temperatures similar to the original project.
+This project first ported the BrewPi firmware to the ESP8266, and now runs on the ESP32 and ESP32-S2, eliminating the need for an Arduino. It is compatible with [Fermentrack 2/Fermentrack.net](https://www.fermentrack.net/), [legacy Fermentrack](http://www.fermentrack.com/) and [BrewPi-Remix](https://www.brewpiremix.com/) - the latter two of which can be installed on a Raspberry Pi to capture/graph temperatures similar to the original project.
 
-> **Note:** ESP8266 support is deprecated as of the upcoming release. Existing ESP8266 builds will continue to receive bug fixes for a limited time, but new features will only target the ESP32 and ESP32-S2. For existing builds using the LoLin D1 Mini, the LoLin S2 Mini (ESP32-S2) is a pin-compatible replacement. See the [ESP8266 pinout](#esp8266) section below for more details.
+> **Note:** The ESP8266 is no longer supported as of v17. For existing builds using the LoLin D1 Mini, the [LoLin S2 Mini](https://www.aliexpress.us/item/3256802958877264.html) (ESP32-S2) is a pin-compatible drop-in replacement.
 
 ### Documentation:
 * [Contribute a glycol water test](docs/GLYCOL_DATA_COLLECTION.md)
@@ -56,22 +56,9 @@ There are two versions of the ESP32 firmware - one supporting an LCD2004 I2C dis
 * 35 - I2C SCL
 
 
-### ESP8266 (Deprecated)
-
-> **Deprecated:** ESP8266 support is deprecated and will not receive new features following v16. For existing builds using the LoLin D1 Mini, the [LoLin S2 Mini](https://www.aliexpress.us/item/3256802958877264.html) (ESP32-S2) is a pin-compatible drop-in replacement.
-
-* D0 - Heat
-* D1 - I2C SCL
-* D2 - I2C SDA
-* D5 - Cool
-* D6 - OneWire Data
-* D7 - Door (Untested)
-
-
-
 ## Supported Features
 * OneWire Temperature Sensors
-* SPIFFS configuration saving
+* LittleFS configuration saving
 * Pin-Based Relays
 * WiFi Soft-AP Configuration
 * OTA (WiFi) connection to BrewPi 
@@ -88,7 +75,7 @@ There are two versions of the ESP32 firmware - one supporting an LCD2004 I2C dis
 * OneWire "actuators"
 
 ## Differences vs. Arduino Implementation
-The primary goal in creating this was to mirror the spirit of the Arduino implementation as closely as possible while adding in support for WiFi. That said, where I've needed to decide between preserving the original code and adapting for use with ESP controllers I've generally erred towards the latter. This is especially true with the EEPROM code - this implementation completely replaces the EEPROM with SPIFFS.
+The primary goal in creating this was to mirror the spirit of the Arduino implementation as closely as possible while adding in support for WiFi. That said, where I've needed to decide between preserving the original code and adapting for use with ESP controllers I've generally erred towards the latter. This is especially true with the EEPROM code - this implementation completely replaces the EEPROM with files on LittleFS.
 
 
 ## Fermentrack Integration
