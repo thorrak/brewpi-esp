@@ -127,4 +127,57 @@ describe('TempControlStore', () => {
         expect(store.controlMode).toBe(fixtureData.cs.mode);
         expect(store.cs.fridgeSet).toBe(fixtureData.cs.fridgeSet);
     });
+
+    describe('when a request fails', () => {
+        let store, mockGet, mockPut;
+
+        beforeEach(async () => {
+            const fixtureData = JSON.parse(fs.readFileSync(path.resolve(__dirname, './fixtures/api.all_temp_control.json'), 'utf-8'));
+            fixtureData.cs.mode = 'b';
+            mockGet = jest.fn().mockResolvedValue(fixtureData);
+            mockPut = jest.fn();
+            mande.mockReturnValue({ put: mockPut, get: mockGet });
+            store = useTempControlStore();
+            await store.getTempInfo();
+        });
+
+        it.each([
+            ['is lost', () => mockGet.mockRejectedValue(new Error('Offline'))],
+            ['is incomplete', () => mockGet.mockResolvedValue({ cc: {} })],
+        ])('keeps the last readings when one refresh %s, and clears them after a second', async (_, breakRefresh) => {
+            breakRefresh();
+            await store.getTempInfo();
+            expect(store.tempInfoError).toBe(true);
+            expect(store.hasTempInfo).toBe(true);
+            expect(store.controlMode).toBe('b');
+            expect(store.cs.mode).toBe('b');
+
+            await store.getTempInfo();
+            expect(store.tempInfoError).toBe(true);
+            expect(store.hasTempInfo).toBe(false);
+            expect(store.cs).toBeNull();
+        });
+
+        it('keeps the readings when a change and the refresh after it both fail', async () => {
+            mockPut.mockRejectedValue(new Error('Offline'));
+            mockGet.mockRejectedValue(new Error('Offline'));
+            await store.setMode('o');
+            expect(store.setModeError).toBe(true);
+            expect(store.setModeErrorReason).toBe('');
+            expect(store.hasTempInfo).toBe(true);
+            expect(store.controlMode).toBe('b');
+        });
+
+        it('passes on the reason for a refusal until the next change', async () => {
+            mockPut.mockRejectedValueOnce(Object.assign(new Error('Conflict'), { body: { status: false, error: 'Test running.' } }));
+            await store.setMode('o');
+            expect(store.setModeError).toBe(true);
+            expect(store.setModeErrorReason).toBe('Test running.');
+
+            mockPut.mockResolvedValueOnce({ status: 'ok' });
+            await store.setMode('o');
+            expect(store.setModeError).toBe(false);
+            expect(store.setModeErrorReason).toBe('');
+        });
+    });
 });

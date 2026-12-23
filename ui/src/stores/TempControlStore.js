@@ -17,12 +17,13 @@ export const useTempControlStore = defineStore("TempControlStore", () => {
     const controlMode = ref("o");
     const controlState = ref(0);
     const setModeError = ref(false);
+    const setModeErrorReason = ref("");  // The controller's own explanation, when it sends one
 
     async function getTempInfo({ signal } = {}) {
         try {
             const remote_api = mande("/api/all_temp_control/", genCSRFOptions());
             const response = await remote_api.get({ signal });
-            if (response && response.cc) {
+            if (response && response.cc && response.cs && response.temp) {
                 hasTempInfo.value = true;
                 tempInfoError.value = false;
                 cc.value = response.cc;
@@ -36,13 +37,17 @@ export const useTempControlStore = defineStore("TempControlStore", () => {
                 controlState.value = response.temp.State;
                 controlMode.value = response.cs.mode;
             } else {
-                await clearTempInfo();
-                tempInfoError.value = true;
+                await tempInfoFailed();
             }
         } catch (error) {
-            await clearTempInfo();
-            tempInfoError.value = true;
+            await tempInfoFailed();
         }
+    }
+
+    async function tempInfoFailed() {
+        // Keep the last readings through one lost request. A second in a row means they can no longer be trusted.
+        if (tempInfoError.value) await clearTempInfo();
+        tempInfoError.value = true;
     }
 
     async function clearTempInfo() {
@@ -60,6 +65,7 @@ export const useTempControlStore = defineStore("TempControlStore", () => {
     }
 
     async function setMode(new_mode, new_setpoint) {
+        setModeErrorReason.value = "";
         try {
             const remote_api = mande("/api/mode/", genCSRFOptions());
             const response = await remote_api.put({
@@ -69,16 +75,15 @@ export const useTempControlStore = defineStore("TempControlStore", () => {
             if (response && response.status === 'ok') {
                 setModeError.value = false;
             } else {
-                await clearTempInfo();
                 setModeError.value = true;
+                setModeErrorReason.value = response?.error || "";
             }
         } catch (error) {
-            // TODO - Raise error, or otherwise process
-            await clearTempInfo();
             setModeError.value = true;
+            setModeErrorReason.value = error.body?.error || "";
         }
         await getTempInfo();
     }
 
-    return { hasTempInfo, cc, cv, cs, tempInfo, tempInfoError, fridgeTemp, beerTemp, roomTemp, tempFormat, controlMode, controlState, setModeError, getTempInfo, clearTempInfo, setMode };
+    return { hasTempInfo, cc, cv, cs, tempInfo, tempInfoError, fridgeTemp, beerTemp, roomTemp, tempFormat, controlMode, controlState, setModeError, setModeErrorReason, getTempInfo, clearTempInfo, setMode };
 });

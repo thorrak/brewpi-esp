@@ -81,7 +81,7 @@
                          v-if="new_mode === 'b' || new_mode === 'f'">
                       <label for="set_point_ele" class="absolute -top-2 left-2 -mt-px inline-block px-1 bg-white text-xs font-medium text-gray-900">{{ $t("dashboard.mode_change.set_point_header") }}</label>
                       <input type="text" ref="set_point_ele" v-model="set_point" id="set_point_ele" class="border-0 p-0 text-gray-900 placeholder-gray-500 focus:ring-0 sm:text-sm flex-1" placeholder="62.0" />
-                      <span class="flex-none w-auto min-w-max max-w-max">&deg; {{ TempControlStore.cc.tempFormat }}</span>
+                      <span class="flex-none w-auto min-w-max max-w-max">&deg; {{ temp_format }}</span>
                     </div>
 
                   </div>
@@ -92,10 +92,22 @@
                   <FormErrorMsg :form_error_message="form_error_message" />
                 </div>
 
+                <div v-if="update_error_message" role="alert" class="mt-3 rounded-md bg-red-50 p-4">
+                  <div class="flex">
+                    <div class="flex-shrink-0">
+                      <NoSymbolIcon class="h-5 w-5 text-red-400" aria-hidden="true" />
+                    </div>
+                    <div class="ml-3">
+                      <h3 class="text-sm font-medium text-red-800">{{ $t("dashboard.mode_change.update_failed") }}</h3>
+                      <p class="mt-2 text-sm text-red-700">{{ update_error_message }}</p>
+                    </div>
+                  </div>
+                </div>
+
               </div>
 
               <div class="bg-gray-50 px-4 py-3 sm:px-6 sm:flex sm:flex-row-reverse">
-                <button type="submit" class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-blue-600 text-base font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:ml-3 sm:w-auto sm:text-sm">
+                <button type="submit" :disabled="saving" class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-blue-600 text-base font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 sm:ml-3 sm:w-auto sm:text-sm">
                   {{ $t("dashboard.mode_change.set_mode") }}
                 </button>
                 <button type="button" class="mt-3 w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 sm:mt-0 sm:ml-3 sm:w-auto sm:text-sm" @click="isOpen = false" ref="cancelButtonRef">
@@ -120,22 +132,7 @@
         <span class="hidden sm:inline-block sm:align-middle sm:h-screen" aria-hidden="true">&#8203;</span>
         <TransitionChild as="template" enter="ease-out duration-300" enter-from="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95" enter-to="opacity-100 translate-y-0 sm:scale-100" leave="ease-in duration-200" leave-from="opacity-100 translate-y-0 sm:scale-100" leave-to="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95">
           <div class="inline-block align-bottom bg-white rounded-lg px-4 pt-5 pb-4 text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-sm sm:w-full sm:p-6">
-            <div v-if="TempControlStore.setModeError">
-              <div class="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-red-100">
-                <NoSymbolIcon class="h-6 w-6 text-red-600" aria-hidden="true" />
-              </div>
-              <div class="mt-3 text-center sm:mt-5">
-                <DialogTitle as="h3" class="text-lg leading-6 font-medium text-gray-900">
-                  {{ $t("dashboard.mode_change.update_failed") }}
-                </DialogTitle>
-                <div class="mt-2">
-                  <p class="text-sm text-gray-500">
-                    {{ $t("dashboard.mode_change.update_failed_msg") }}
-                  </p>
-                </div>
-              </div>
-            </div>
-            <div v-else>
+            <div>
               <div class="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-green-100">
                 <CheckIcon class="h-6 w-6 text-green-600" aria-hidden="true" />
               </div>
@@ -183,7 +180,6 @@ import {
 import FormErrorMsg from "@/components/generic/FormErrorMsg.vue";
 import { useTempControlStore } from "@/stores/TempControlStore";
 import { useExtendedSettingsStore } from "@/stores/ExtendedSettingsStore";
-import {useLoading} from "vue-loading-overlay";
 
 const ExtendedSettingsStore = useExtendedSettingsStore();
 
@@ -201,41 +197,53 @@ const modes = computed(() => {
 
 const isOpen = ref(false);
 const alertOpen = ref(false);
-const updateSuccessful = ref(false);
+const saving = ref(false);
 const TempControlStore = useTempControlStore();  // Updated in App.vue
 let new_mode =  ref('o');
 let old_mode = ref('o');
 let set_point = ref(0.0);
+let temp_format = ref("");
 let form_error_message = ref("");
-
-const $loading = useLoading({});
+let update_error_message = ref("");
 
 
 // submit the form to our backend api
 async function submitForm() {
-  let setpoint_sendable = parseFloat(set_point.value);
+  if (saving.value) return;
+  let setpoint_sendable = 0.0;
 
   // Validate the information in the form
   form_error_message.value = "";
+  update_error_message.value = "";
 
-  if(isNaN(setpoint_sendable)) {
-    form_error_message.value = `Setpoint must be a number`;
-    return;
+  if (new_mode.value === 'b' || new_mode.value === 'p' || new_mode.value === 'f') {
+    setpoint_sendable = parseFloat(set_point.value);
+    if(isNaN(setpoint_sendable)) {
+      form_error_message.value = `Setpoint must be a number`;
+      return;
+    }
   }
 
-  if (new_mode.value !== 'b' && new_mode.value !== 'p' && new_mode.value !== 'f') {
-    setpoint_sendable = 0.0;
-  }
-
-  isOpen.value = false;
-  let loader = $loading.show({});
+  saving.value = true;
   await TempControlStore.setMode(new_mode.value, setpoint_sendable);
-  loader.hide();
-  updateSuccessful.value = !TempControlStore.setModeError;
-  alertOpen.value = true;
+  saving.value = false;
+
+  if (TempControlStore.setModeError) {
+    update_error_message.value = TempControlStore.setModeErrorReason || i18n.global.t('dashboard.mode_change.update_failed_msg');
+    isOpen.value = true;  // The user may have closed the form while waiting, and still needs to know
+  } else {
+    isOpen.value = false;
+    alertOpen.value = true;
+  }
 }
 
 function popModal() {
+  // Reopened while a change is still being sent: keep showing that change
+  if (saving.value) {
+    isOpen.value = true;
+    return;
+  }
+
   // The prop keeps getting updated in the background - this prevents the data from changing after the form is
   // displayed
   // device.value = StructuredClone(this.$props.sensor);
@@ -245,7 +253,9 @@ function popModal() {
     set_point.value = TempControlStore.tempInfo.FridgeSet;
   else if (TempControlStore.controlMode === 'b')
     set_point.value = TempControlStore.tempInfo.BeerSet;
+  temp_format.value = TempControlStore.tempFormat;
   form_error_message.value = "";
+  update_error_message.value = "";
   isOpen.value = true;
 }
 
