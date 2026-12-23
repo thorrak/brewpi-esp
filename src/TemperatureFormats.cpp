@@ -20,24 +20,10 @@
 #include "Brewpi.h"
 #include "TemperatureFormats.h"
 #include <string.h>
+#include <ctype.h>
 #include <cstdlib>
 #include <limits.h>
 #include "TempControl.h"
-
-/**
- * Provide missing strchrnul on ESP32
- *
- * @see https://linux.die.net/man/3/strchrnul
- */
-char * strchrnul(const char *s, int c_in)
-{
-	char c = c_in;
-	while (*s && (*s != c))
-		s++;
-
-	return (char *)s;
-}
-
 
 // See header file for details about the temp format used.
 
@@ -143,29 +129,102 @@ char * fixedPointToString(char * s, long_temperature rawValue, uint8_t numDecima
 }
 
 
+static const char * skipSpaces(const char * text){
+	while(*text == ' ') text++;
+	return text;
+}
+
+
 /**
- * \brief Convert a c-str into a temperature value
+ * \brief Read a decimal number, such as "19.20" or "-0.5", as a fixed point value
  *
- * \param numberString - String to convert (Either with units or in tempControl.cc.tempFormat units)
- * \returns converted temperature
+ * \param text - Moved past the number and any spaces around it. Not moved if there is no number.
+ * \param value - Receives the number, rounded to the nearest fixed point value. Unchanged if there is no number.
+ * \returns true if there was a number
  */
-temperature stringToTemp(const char * numberString){
-    char tempBuffer[20];
+static bool readNumber(const char *& text, long_temperature & value){
+	const char * next = skipSpaces(text);
+	const bool negative = *next == '-';
+	if(negative) next++;
+	if(!isdigit((unsigned char) *next)) return false;
+
+	// Digits that make no difference are skipped, so that nothing here can overflow:
+	// 10000 degrees is already far out of range, and a millionth is far below the resolution.
+	long_temperature intPart = 0;
+	for(; isdigit((unsigned char) *next); next++){
+		if(intPart < 10000) intPart = intPart * 10 + (*next - '0');
+	}
+	long_temperature fracPart = 0;
+	long_temperature scale = 1;
+	if(*next == '.'){
+		next++;
+		if(!isdigit((unsigned char) *next)) return false;
+		for(; isdigit((unsigned char) *next); next++){
+			if(scale < 1000000){
+				fracPart = fracPart * 10 + (*next - '0');
+				scale *= 10;
+			}
+		}
+	}
+	fracPart = ((fracPart << TEMP_FIXED_POINT_BITS) + scale / 2) / scale;
+
+	const long_temperature absVal = (intPart << TEMP_FIXED_POINT_BITS) + fracPart;
+	value = negative ? -absVal : absVal;
+	text = skipSpaces(next);
+	return true;
+}
+
+
+/**
+ * \brief Read a temperature
+ *
+ * \param text - Number, optionally followed by its unit (C or F). Without one it is in tempControl.cc.tempFormat units.
+ * \param value - Receives the temperature, constrained to what can be represented. Unchanged if the text is not a temperature.
+ * \returns true if the text is a temperature
+ */
+bool parseTemp(const char * text, temperature & value){
+	long_temperature rawTemp = 0;
+	if(!readNumber(text, rawTemp)) return false;
+
 	char tempFormat = tempControl.cc.tempFormat;
+	if(*text == 'C' || *text == 'F'){
+		tempFormat = *text;
+		text = skipSpaces(text + 1);
+	}
+	if(*text != '\0') return false;
 
-    for (int i = 0; numberString[i] != '\0' && i < 19; i++) {
-        if (numberString[i] == ' ') {
-            tempFormat = numberString[i+1];  // Capture the unit after the space.
-            break;
-        } else {
-            tempBuffer[i] = numberString[i];
-            tempBuffer[i+1] = '\0';
-        }
-    }
+	value = constrainTemp16(convertToInternalTemp(rawTemp, tempFormat));
+	return true;
+}
 
-    long_temperature rawTemp = stringToFixedPoint(tempBuffer);    
-	rawTemp = convertToInternalTemp(rawTemp, tempFormat);
-    return constrainTemp16(rawTemp);
+
+/**
+ * \brief Read a temperature difference in tempControl.cc.tempFormat units
+ *
+ * \param text - Number to read
+ * \param value - Receives the difference, constrained to what can be represented. Unchanged if the text is not a number.
+ * \returns true if the text is a number
+ */
+bool parseTempDiff(const char * text, temperature & value){
+	long_temperature rawTempDiff = 0;
+	if(!readNumber(text, rawTempDiff) || *text != '\0') return false;
+	value = constrainTemp16(convertToInternalTempDiff(rawTempDiff));
+	return true;
+}
+
+
+/**
+ * \brief Read a number that has no unit
+ *
+ * \param text - Number to read
+ * \param value - Receives the number, constrained to what can be represented. Unchanged if the text is not a number.
+ * \returns true if the text is a number
+ */
+bool parseFixedPoint(const char * text, temperature & value){
+	long_temperature rawValue = 0;
+	if(!readNumber(text, rawValue) || *text != '\0') return false;
+	value = constrainTemp16(rawValue);
+	return true;
 }
 
 
@@ -173,12 +232,12 @@ temperature stringToTemp(const char * numberString){
  * \brief Convert a c-str into a temperature diff
  *
  * \param numberString - String to convert
- * \returns converted temperature diff
+ * \returns converted temperature diff, or 0 if the string is not a number
  */
 temperature stringToTempDiff(const char * numberString){
-	long_temperature rawTempDiff = stringToFixedPoint(numberString);
-	rawTempDiff = convertToInternalTempDiff(rawTempDiff);
-	return constrainTemp16(rawTempDiff);
+	temperature value = 0;
+	parseTempDiff(numberString, value);
+	return value;
 }
 
 
@@ -186,37 +245,11 @@ temperature stringToTempDiff(const char * numberString){
  * \brief Convert a c-str into a fixed point
  *
  * \param numberString - String to convert
- * \returns converted fixed point temperature
+ * \returns converted fixed point temperature, or 0 if the string is not a number
  */
 long_temperature stringToFixedPoint(const char * numberString){
-	// receive new temperature as null terminated string: "19.20"
-	long_temperature intPart = 0;
-	long_temperature fracPart = 0;
-	
-	char * fractPtr = 0; //pointer to the point in the string
-	bool negative = 0;
-	if(numberString[0] == '-'){
-		numberString++;
-		negative = true; // by processing the sign here, we don't have to include strtol
-	}
-	
-	// find the point in the string to split in the integer part and the fraction part
-	fractPtr = strchrnul(numberString, '.'); // returns pointer to the point.
-	
-	intPart = atol(numberString);
-	if(fractPtr != 0){
-		// decimal point was found
-		fractPtr++; // add 1 to pointer to skip point
-		int8_t numDecimals = (int8_t) strlen(fractPtr);
-		fracPart = atol(fractPtr);
-		fracPart = fracPart << TEMP_FIXED_POINT_BITS; // bits for fraction part
-		while(numDecimals > 0){
-			fracPart = (fracPart + 5) / 10; // divide by 10 rounded
-			numDecimals--;
-		}
-	}
-	long_temperature absVal = (intPart << TEMP_FIXED_POINT_BITS) + fracPart;
-	return negative ? -absVal:absVal;
+	long_temperature value = 0;
+	return readNumber(numberString, value) && *numberString == '\0' ? value : 0;
 }
 
 /**

@@ -21,6 +21,7 @@
 #include "DeviceManager.h"
 #include "JsonKeys.h"
 #include "rest/rest_send.h"
+#include "SettingLoader.h"
 #include "EepromManager.h"
 #include "SettingsManager.h"
 #include "ESP_BP_WiFi.h"
@@ -371,11 +372,13 @@ bool processUpdateModeJson(const JsonDocument& json, bool triggerUpstreamUpdate)
         if(tempControl.getMode() != Modes::fridgeConstant && tempControl.getMode() != Modes::beerConstant && tempControl.getMode() != Modes::beerProfile) {
             Log.info("Settings update error, [setpoint]:(%s) current mode (%c) does not take a setpoint.\r\n", json[ModeUpdateKeys::setpoint].as<const char*>(), tempControl.getMode());
         } else {
-            char modeString[7];
-            snprintf(modeString, 7, "%.1f", json[ModeUpdateKeys::setpoint].as<double>());
-            temperature newTemp = stringToTemp(modeString);
+            char modeString[16];
+            temperature newTemp;
 
-            if(tempControl.getMode() == Modes::fridgeConstant) {
+            if(!SettingLoader::settingText(json[ModeUpdateKeys::setpoint], 1, modeString, sizeof(modeString)) || !parseTemp(modeString, newTemp)) {
+                Log.warning("Settings update error, [setpoint] is not a temperature.\r\n");
+                failCount++;
+            } else if(tempControl.getMode() == Modes::fridgeConstant) {
                 tempControl.setFridgeTemp(newTemp);
                 saveSettings = true;
             } else if(tempControl.getMode() == Modes::beerConstant || tempControl.getMode() == Modes::beerProfile) {
@@ -554,10 +557,61 @@ bool processExtendedSettingsJson(const JsonDocument& json, bool triggerUpstreamU
 
 
 bool processControlConstantsJson(const JsonDocument& json, bool triggerUpstreamUpdate) {
-    uint8_t failCount = 0;
     bool saveSettings = false;
 
-    // Validate all supplied heating constants before changing live settings.
+    // Validate everything supplied before changing live settings, so that a
+    // refused update has no effect. Omitted keys are unchanged.
+    if (!json.is<JsonObjectConst>()) return false;
+
+    struct NumberUpdate {
+        const char* key;
+        temperature ControlConstants::* field;
+        bool (*parse)(const char* text, temperature& value);
+        uint8_t decimals;
+    };
+    const NumberUpdate numberUpdates[] = {
+        {"tempSetMin", &ControlConstants::tempSettingMin, parseTemp, 1},
+        {"tempSetMax", &ControlConstants::tempSettingMax, parseTemp, 1},
+        {"Kp", &ControlConstants::Kp, parseFixedPoint, 3},
+        {"Ki", &ControlConstants::Ki, parseFixedPoint, 3},
+        {"Kd", &ControlConstants::Kd, parseFixedPoint, 3},
+        {"pidMax", &ControlConstants::pidMax, parseTempDiff, 1},
+        {"iMaxErr", &ControlConstants::iMaxError, parseTempDiff, 1},
+        {"idleRangeH", &ControlConstants::idleRangeHigh, parseTempDiff, 1},
+        {"idleRangeL", &ControlConstants::idleRangeLow, parseTempDiff, 1},
+        {"heatTargetH", &ControlConstants::heatingTargetUpper, parseTempDiff, 1},
+        {"heatTargetL", &ControlConstants::heatingTargetLower, parseTempDiff, 1},
+        {"coolTargetH", &ControlConstants::coolingTargetUpper, parseTempDiff, 1},
+        {"coolTargetL", &ControlConstants::coolingTargetLower, parseTempDiff, 1},
+    };
+    for (const auto& update : numberUpdates) {
+        const JsonVariantConst input = json[update.key];
+        if (!input.isUnbound() && (!input.is<double>() || !std::isfinite(input.as<double>()))) {
+            Log.warning("Invalid [%s] received: expected a number.\r\n", update.key);
+            return false;
+        }
+    }
+    for (const char* key : {"maxHeatTimeForEst", "maxCoolTimeForEst"}) {
+        if (!json[key].isUnbound() && !json[key].is<uint16_t>()) {
+            Log.warning("Invalid [%s] received.\r\n", key);
+            return false;
+        }
+    }
+    for (const char* key : {"fridgeFastFilt", "fridgeSlowFilt", "fridgeSlopeFilt",
+                            "beerFastFilt", "beerSlowFilt", "beerSlopeFilt"}) {
+        if (!json[key].isUnbound() && !json[key].is<uint8_t>()) {
+            Log.warning("Invalid [%s] received.\r\n", key);
+            return false;
+        }
+    }
+    // These are reported as 1 and 0, so accept numbers as well
+    for (const char* key : {"lah", "hs"}) {
+        if (!json[key].isUnbound() && !json[key].is<bool>() && !json[key].is<uint8_t>()) {
+            Log.warning("Invalid [%s] received.\r\n", key);
+            return false;
+        }
+    }
+
     // Keep the signed derivative gain (the default KdHeat is negative), but
     // reject values that cannot fit the controller's fixed-point fields.
     struct HeatingConstantUpdate {
@@ -574,11 +628,13 @@ bool processControlConstantsJson(const JsonDocument& json, bool triggerUpstreamU
         {ControlConstantsKeys::pidMaxHeat, &ControlConstants::pidMax_heat, true},
     };
     char requestedTempFormat = tempControl.cc.tempFormat;
-    if (json["tempFormat"].is<const char*>()) {
+    if (!json["tempFormat"].isUnbound()) {
         const char* format = json["tempFormat"].as<const char*>();
-        if (strcmp(format, "C") == 0 || strcmp(format, "F") == 0) {
-            requestedTempFormat = format[0];
+        if (!format || (strcmp(format, "C") != 0 && strcmp(format, "F") != 0)) {
+            Log.warning("Invalid [tempFormat] received.\r\n");
+            return false;
         }
+        requestedTempFormat = format[0];
     }
     for (auto& update : heatingUpdates) {
         JsonVariantConst input = json[update.key];
@@ -605,167 +661,21 @@ bool processControlConstantsJson(const JsonDocument& json, bool triggerUpstreamU
         update.supplied = true;
     }
 
-    // Temperature Format
-    if(json["tempFormat"].is<const char *>()) {
-        const char* formatStr = json["tempFormat"].as<const char *>();
-        if(strlen(formatStr) == 1) {
-            char format = formatStr[0];
-            if(format == 'C' || format == 'F') {
-                if(tempControl.cc.tempFormat != format) {
-                    tempControl.cc.tempFormat = format;
-                    saveSettings = true;
-                    Log.notice("Settings update, [tempFormat]:(%c) applied.\r\n", format);
-                }
-            } else {
-                Log.warning("Invalid [tempFormat]:(%c) received.\r\n", format);
-                failCount++;
-            }
-        } else {
-            Log.warning("Invalid [tempFormat]:(%s) received (wrong length).\r\n", formatStr);
-            failCount++;
-        }
+    // Temperature Format. The temperatures below are in the new one.
+    if(tempControl.cc.tempFormat != requestedTempFormat) {
+        tempControl.cc.tempFormat = requestedTempFormat;
+        saveSettings = true;
+        Log.notice("Settings update, [tempFormat]:(%c) applied.\r\n", requestedTempFormat);
     }
 
-    if(json["tempSetMin"].is<double>()) {
-        char tempStr[8];
-        snprintf(tempStr, sizeof(tempStr), "%.1f", json["tempSetMin"].as<double>());
-        temperature newTemp = stringToTemp(tempStr);
-        if(tempControl.cc.tempSettingMin != newTemp) {
-            tempControl.cc.tempSettingMin = newTemp;
+    for (const auto& update : numberUpdates) {
+        char valStr[16];
+        temperature newVal;
+        if (SettingLoader::settingText(json[update.key], update.decimals, valStr, sizeof(valStr)) &&
+            update.parse(valStr, newVal) && tempControl.cc.*(update.field) != newVal) {
+            tempControl.cc.*(update.field) = newVal;
             saveSettings = true;
-            Log.notice("Settings update, [tempSetMin]:(%s) applied.\r\n", tempStr);
-        }
-    }
-
-    if(json["tempSetMax"].is<double>()) {
-        char tempStr[8];
-        snprintf(tempStr, sizeof(tempStr), "%.1f", json["tempSetMax"].as<double>());
-        temperature newTemp = stringToTemp(tempStr);
-        if(tempControl.cc.tempSettingMax != newTemp) {
-            tempControl.cc.tempSettingMax = newTemp;
-            saveSettings = true;
-            Log.notice("Settings update, [tempSetMax]:(%s) applied.\r\n", tempStr);
-        }
-    }
-
-    if(json["Kp"].is<double>()) {
-        char valStr[8];
-        snprintf(valStr, sizeof(valStr), "%.3f", json["Kp"].as<double>());
-        temperature newVal = stringToFixedPoint(valStr);
-        if(tempControl.cc.Kp != newVal) {
-            tempControl.cc.Kp = newVal;
-            saveSettings = true;
-            Log.notice("Settings update, [Kp]:(%s) applied.\r\n", valStr);
-        }
-    }
-
-    if(json["Ki"].is<double>()) {
-        char valStr[8];
-        snprintf(valStr, sizeof(valStr), "%.3f", json["Ki"].as<double>());
-        temperature newVal = stringToFixedPoint(valStr);
-        if(tempControl.cc.Ki != newVal) {
-            tempControl.cc.Ki = newVal;
-            saveSettings = true;
-            Log.notice("Settings update, [Ki]:(%s) applied.\r\n", valStr);
-        }
-    }
-
-    if(json["Kd"].is<double>()) {
-        char valStr[8];
-        snprintf(valStr, sizeof(valStr), "%.3f", json["Kd"].as<double>());
-        temperature newVal = stringToFixedPoint(valStr);
-        if(tempControl.cc.Kd != newVal) {
-            tempControl.cc.Kd = newVal;
-            saveSettings = true;
-            Log.notice("Settings update, [Kd]:(%s) applied.\r\n", valStr);
-        }
-    }
-
-    if(json["pidMax"].is<double>()) {
-        char valStr[8];
-        snprintf(valStr, sizeof(valStr), "%.1f", json["pidMax"].as<double>());
-        temperature newVal = stringToTempDiff(valStr);
-        if(tempControl.cc.pidMax != newVal) {
-            tempControl.cc.pidMax = newVal;
-            saveSettings = true;
-            Log.notice("Settings update, [pidMax]:(%s) applied.\r\n", valStr);
-        }
-    }
-
-    if(json["iMaxErr"].is<double>()) {
-        char valStr[8];
-        snprintf(valStr, sizeof(valStr), "%.1f", json["iMaxErr"].as<double>());
-        temperature newVal = stringToTempDiff(valStr);
-        if(tempControl.cc.iMaxError != newVal) {
-            tempControl.cc.iMaxError = newVal;
-            saveSettings = true;
-            Log.notice("Settings update, [iMaxErr]:(%s) applied.\r\n", valStr);
-        }
-    }
-
-    if(json["idleRangeH"].is<double>()) {
-        char valStr[8];
-        snprintf(valStr, sizeof(valStr), "%.1f", json["idleRangeH"].as<double>());
-        temperature newVal = stringToTempDiff(valStr);
-        if(tempControl.cc.idleRangeHigh != newVal) {
-            tempControl.cc.idleRangeHigh = newVal;
-            saveSettings = true;
-            Log.notice("Settings update, [idleRangeH]:(%s) applied.\r\n", valStr);
-        }
-    }
-
-    if(json["idleRangeL"].is<double>()) {
-        char valStr[8];
-        snprintf(valStr, sizeof(valStr), "%.1f", json["idleRangeL"].as<double>());
-        temperature newVal = stringToTempDiff(valStr);
-        if(tempControl.cc.idleRangeLow != newVal) {
-            tempControl.cc.idleRangeLow = newVal;
-            saveSettings = true;
-            Log.notice("Settings update, [idleRangeL]:(%s) applied.\r\n", valStr);
-        }
-    }
-
-    if(json["heatTargetH"].is<double>()) {
-        char valStr[8];
-        snprintf(valStr, sizeof(valStr), "%.1f", json["heatTargetH"].as<double>());
-        temperature newVal = stringToTempDiff(valStr);
-        if(tempControl.cc.heatingTargetUpper != newVal) {
-            tempControl.cc.heatingTargetUpper = newVal;
-            saveSettings = true;
-            Log.notice("Settings update, [heatTargetH]:(%s) applied.\r\n", valStr);
-        }
-    }
-
-    if(json["heatTargetL"].is<double>()) {
-        char valStr[8];
-        snprintf(valStr, sizeof(valStr), "%.1f", json["heatTargetL"].as<double>());
-        temperature newVal = stringToTempDiff(valStr);
-        if(tempControl.cc.heatingTargetLower != newVal) {
-            tempControl.cc.heatingTargetLower = newVal;
-            saveSettings = true;
-            Log.notice("Settings update, [heatTargetL]:(%s) applied.\r\n", valStr);
-        }
-    }
-
-    if(json["coolTargetH"].is<double>()) {
-        char valStr[8];
-        snprintf(valStr, sizeof(valStr), "%.1f", json["coolTargetH"].as<double>());
-        temperature newVal = stringToTempDiff(valStr);
-        if(tempControl.cc.coolingTargetUpper != newVal) {
-            tempControl.cc.coolingTargetUpper = newVal;
-            saveSettings = true;
-            Log.notice("Settings update, [coolTargetH]:(%s) applied.\r\n", valStr);
-        }
-    }
-
-    if(json["coolTargetL"].is<double>()) {
-        char valStr[8];
-        snprintf(valStr, sizeof(valStr), "%.1f", json["coolTargetL"].as<double>());
-        temperature newVal = stringToTempDiff(valStr);
-        if(tempControl.cc.coolingTargetLower != newVal) {
-            tempControl.cc.coolingTargetLower = newVal;
-            saveSettings = true;
-            Log.notice("Settings update, [coolTargetL]:(%s) applied.\r\n", valStr);
+            Log.notice("Settings update, [%s]:(%s) applied.\r\n", update.key, valStr);
         }
     }
 
@@ -847,7 +757,7 @@ bool processControlConstantsJson(const JsonDocument& json, bool triggerUpstreamU
         }
     }
 
-    if(json["lah"].is<bool>()) {
+    if(!json["lah"].isUnbound()) {
         uint8_t newVal = json["lah"].as<bool>() ? 1 : 0;
         if(tempControl.cc.lightAsHeater != newVal) {
             tempControl.cc.lightAsHeater = newVal;
@@ -856,7 +766,7 @@ bool processControlConstantsJson(const JsonDocument& json, bool triggerUpstreamU
         }
     }
 
-    if(json["hs"].is<bool>()) {
+    if(!json["hs"].isUnbound()) {
         uint8_t newVal = json["hs"].as<bool>() ? 1 : 0;
         if(tempControl.cc.rotaryHalfSteps != newVal) {
             tempControl.cc.rotaryHalfSteps = newVal;
@@ -865,22 +775,18 @@ bool processControlConstantsJson(const JsonDocument& json, bool triggerUpstreamU
         }
     }
 
-    if(failCount) {
-        Log.error("Error: Invalid control constants configuration.\r\n");
-    } else {
-        for (const auto& update : heatingUpdates) {
-            temperature& currentValue = tempControl.cc.*(update.field);
-            if (update.supplied && currentValue != update.value) {
-                currentValue = update.value;
-                saveSettings = true;
-                Log.notice("Settings update, [%s] applied.\r\n", update.key);
-            }
-        }
-        if(saveSettings) {
-            TempControl::storeConstants();
+    for (const auto& update : heatingUpdates) {
+        temperature& currentValue = tempControl.cc.*(update.field);
+        if (update.supplied && currentValue != update.value) {
+            currentValue = update.value;
+            saveSettings = true;
+            Log.notice("Settings update, [%s] applied.\r\n", update.key);
         }
     }
-    return failCount == 0;
+    if(saveSettings) {
+        TempControl::storeConstants();
+    }
+    return true;
 }
 
 

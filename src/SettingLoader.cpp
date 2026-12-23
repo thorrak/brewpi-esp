@@ -23,11 +23,81 @@
 #include "Display.h"
 #include "PiLink.h"
 #include "TempControl.h"
+#include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <limits>
+
+/**
+ * \brief Get the text of a setting that may be sent as a JSON number or as a string
+ *
+ * \param value - The value that was sent
+ * \param decimals - Decimals to round a JSON number to, at least 1
+ * \param text - Receives the text. Empty if the value is something else.
+ * \param size - Size of the text buffer
+ * \returns false if the value is not a string or a finite number, or does not fit
+ */
+bool SettingLoader::settingText(JsonVariantConst value, uint8_t decimals, char *text, size_t size) {
+  text[0] = '\0';
+  if (value.is<const char *>()) {
+    const char *sent = value.as<const char *>();
+    if (strlen(sent) >= size)
+      return false;
+    strlcpy(text, sent, size);
+    return true;
+  }
+  if (!value.is<double>() || !std::isfinite(value.as<double>()))
+    return false;
+
+  // Anything larger is constrained to the same limit, and this keeps the text short
+  const double number = std::clamp(value.as<double>(), -99999.0, 99999.0);
+  const int length = snprintf(text, size, "%.*f", decimals, number);
+  if (length < 0 || (size_t)length >= size)
+    return false;
+
+  // Drop the zeros that pad the number. Notifications repeat this text.
+  char *end = text + length;
+  while (end[-1] == '0') --end;
+  if (end[-1] == '.') --end;
+  *end = '\0';
+  return true;
+}
+
+/**
+ * \brief Read a whole number, which must fit the setting
+ */
+template <typename T>
+static bool parseWhole(const char *text, T &value) {
+  if (!isdigit((unsigned char)text[0]))
+    return false;
+  char *end;
+  const unsigned long number = strtoul(text, &end, 10);
+  if (*end != '\0' || number > std::numeric_limits<T>::max())
+    return false;
+  value = (T)number;
+  return true;
+}
+
+/**
+ * \brief Read a switch, which clients send as true/false or as 1/0
+ */
+static bool parseSwitch(JsonVariantConst sent, const char *text, uint8_t &value) {
+  uint8_t number = 0;
+  if (sent.is<bool>())
+    number = sent.as<bool>();
+  else if (!parseWhole(text, number))
+    return false;
+  value = number != 0;
+  return true;
+}
 
 /**
  * \brief Process a single setting key/value pair
+ *
+ * A value that cannot be used is reported, and leaves the setting as it was.
  *
  * \param kv - The parsed JsonPair of the setting
  */
@@ -35,146 +105,148 @@ void SettingLoader::processSettingKeypair(JsonPair kv) {
   // A good chunk of the conversions want a string representation of the value,
   // but the brewpi script presents the data as a number.  Prep a string
   // version in case we need it for this value.
-  char str_value[64] = {};
-  if (kv.value().is<const char *>())
-    strlcpy(str_value, kv.value().as<const char *>(), sizeof(str_value));
-  else if (kv.value().is<float>()) {
-    snprintf(str_value, sizeof(str_value), "%g", kv.value().as<float>());
-  }
+  char str_value[64];
+  settingText(kv.value(), 4, str_value, sizeof(str_value));
+  bool valid = true;
+  uint8_t filter = 0;
 
   // Serial.printf("SettingLoader::processSettingKeypair: %s = %s\r\n", kv.key().c_str(), str_value);
 
   if (kv.key() == "mode") {
-    char mode = kv.value().as<const char *>()[0];
+    char mode = str_value[0];
 
     if (mode == Modes::fridgeConstant || mode == Modes::beerConstant || mode == Modes::beerProfile ||
         mode == Modes::off || mode == Modes::test) {
       tempControl.setMode(mode);
     } else {
-      piLink.print_fmt("Invalid mode \"%c\" (0x%02X)", mode, mode);
-      piLink.printNewLine();
+      valid = false;
     }
   }
 
   else if (kv.key() == "beerSet") {
-    setBeerSetting(str_value);
+    valid = setBeerSetting(str_value);
   }
 
   else if (kv.key() == "fridgeSet") {
-    setFridgeSetting(str_value);
+    valid = setFridgeSetting(str_value);
   }
 
   else if (kv.key() == "heatEst") {
-    tempControl.cs.heatEstimator = stringToFixedPoint(str_value);
+    valid = parseFixedPoint(str_value, tempControl.cs.heatEstimator);
   }
 
   else if (kv.key() == "coolEst") {
-    tempControl.cs.coolEstimator = stringToFixedPoint(str_value);
+    valid = parseFixedPoint(str_value, tempControl.cs.coolEstimator);
   }
 
   else if (kv.key() == "tempFormat") {
-    char format = kv.value().as<const char *>()[0];
+    char format = str_value[0];
 
     if (format == 'C' || format == 'F') {
       tempControl.cc.tempFormat = format;
       // reprint stationary text to update to right degree unit
       display.printStationaryText();
     } else {
-      piLink.print_fmt("Invalid temp format \"%c\" (0x%02X)", format, format);
-      piLink.printNewLine();
+      valid = false;
     }
   }
 
   else if (kv.key() == "tempSetMin") {
-    tempControl.cc.tempSettingMin = stringToTemp(str_value);
+    valid = parseTemp(str_value, tempControl.cc.tempSettingMin);
   }
 
   else if (kv.key() == "tempSetMax") {
-    tempControl.cc.tempSettingMax = stringToTemp(str_value);
+    valid = parseTemp(str_value, tempControl.cc.tempSettingMax);
   }
 
   else if (kv.key() == "pidMax") {
-    tempControl.cc.pidMax = stringToTempDiff(str_value);
+    valid = parseTempDiff(str_value, tempControl.cc.pidMax);
   }
 
   else if (kv.key() == "Kp") {
-    tempControl.cc.Kp = stringToFixedPoint(str_value);
+    valid = parseFixedPoint(str_value, tempControl.cc.Kp);
   }
 
   else if (kv.key() == "Ki") {
-    tempControl.cc.Ki = stringToFixedPoint(str_value);
+    valid = parseFixedPoint(str_value, tempControl.cc.Ki);
   }
 
   else if (kv.key() == "Kd") {
-    tempControl.cc.Kd = stringToFixedPoint(str_value);
+    valid = parseFixedPoint(str_value, tempControl.cc.Kd);
   }
 
   else if (kv.key() == "iMaxErr") {
-    tempControl.cc.iMaxError = stringToTempDiff(str_value);
+    valid = parseTempDiff(str_value, tempControl.cc.iMaxError);
   }
 
   else if (kv.key() == "idleRangeH") {
-    tempControl.cc.idleRangeHigh = stringToTempDiff(str_value);
+    valid = parseTempDiff(str_value, tempControl.cc.idleRangeHigh);
   }
 
   else if (kv.key() == "idleRangeL") {
-    tempControl.cc.idleRangeLow = stringToTempDiff(str_value);
+    valid = parseTempDiff(str_value, tempControl.cc.idleRangeLow);
   }
 
   else if (kv.key() == "heatTargetH") {
-    tempControl.cc.heatingTargetUpper = stringToTempDiff(str_value);
+    valid = parseTempDiff(str_value, tempControl.cc.heatingTargetUpper);
   }
 
   else if (kv.key() == "heatTargetL") {
-    tempControl.cc.heatingTargetLower = stringToTempDiff(str_value);
+    valid = parseTempDiff(str_value, tempControl.cc.heatingTargetLower);
   }
 
   else if (kv.key() == "coolTargetH") {
-    tempControl.cc.coolingTargetUpper = stringToTempDiff(str_value);
+    valid = parseTempDiff(str_value, tempControl.cc.coolingTargetUpper);
   }
 
   else if (kv.key() == "coolTargetL") {
-    tempControl.cc.coolingTargetLower = stringToTempDiff(str_value);
+    valid = parseTempDiff(str_value, tempControl.cc.coolingTargetLower);
   }
 
   else if (kv.key() == "maxHeatTimeForEst") {
-    tempControl.cc.maxHeatTimeForEstimate = kv.value().as<uint16_t>();
+    valid = parseWhole(str_value, tempControl.cc.maxHeatTimeForEstimate);
   }
 
   else if (kv.key() == "maxCoolTimeForEst") {
-    tempControl.cc.maxCoolTimeForEstimate = kv.value().as<uint16_t>();
+    valid = parseWhole(str_value, tempControl.cc.maxCoolTimeForEstimate);
   }
 
   else if (kv.key() == "fridgeFastFilt") {
-    tempControl.fridgeSensor->setFastFilterCoefficients(kv.value().as<uint8_t>());
+    valid = parseWhole(str_value, filter);
+    if (valid) tempControl.fridgeSensor->setFastFilterCoefficients(filter);
   }
 
   else if (kv.key() == "fridgeSlowFilt") {
-    tempControl.fridgeSensor->setSlowFilterCoefficients(kv.value().as<uint8_t>());
+    valid = parseWhole(str_value, filter);
+    if (valid) tempControl.fridgeSensor->setSlowFilterCoefficients(filter);
   }
 
   else if (kv.key() == "fridgeSlopeFilt") {
-    tempControl.fridgeSensor->setSlopeFilterCoefficients(kv.value().as<uint8_t>());
+    valid = parseWhole(str_value, filter);
+    if (valid) tempControl.fridgeSensor->setSlopeFilterCoefficients(filter);
   }
 
   else if (kv.key() == "beerFastFilt") {
-    tempControl.beerSensor->setFastFilterCoefficients(kv.value().as<uint8_t>());
+    valid = parseWhole(str_value, filter);
+    if (valid) tempControl.beerSensor->setFastFilterCoefficients(filter);
   }
 
   else if (kv.key() == "beerSlowFilt") {
-    tempControl.beerSensor->setSlowFilterCoefficients(kv.value().as<uint8_t>());
+    valid = parseWhole(str_value, filter);
+    if (valid) tempControl.beerSensor->setSlowFilterCoefficients(filter);
   }
 
   else if (kv.key() == "beerSlopeFilt") {
-    tempControl.beerSensor->setSlopeFilterCoefficients(kv.value().as<uint8_t>());
+    valid = parseWhole(str_value, filter);
+    if (valid) tempControl.beerSensor->setSlopeFilterCoefficients(filter);
   }
 
   else if (kv.key() == "lah") {
-    tempControl.cc.lightAsHeater = kv.value().as<bool>();
+    valid = parseSwitch(kv.value(), str_value, tempControl.cc.lightAsHeater);
   }
 
   else if (kv.key() == "hs") {
-    tempControl.cc.rotaryHalfSteps = kv.value().as<bool>();
+    valid = parseSwitch(kv.value(), str_value, tempControl.cc.rotaryHalfSteps);
   }
 
   else {
@@ -182,17 +254,24 @@ void SettingLoader::processSettingKeypair(JsonPair kv) {
     printf("Unknown key \"%s\" with value \"%s\"", kv.key().c_str(), str_value);
   }
 
+  if (!valid) {
+    piLink.print_fmt("Invalid %s \"%s\"", kv.key().c_str(), str_value);
+    piLink.printNewLine();
+  }
 }
 
 /**
  * Set the target beer temperature
  * @param val - New temp value
+ * @return false if it is not a temperature, in which case nothing changes
  */
-void SettingLoader::setBeerSetting(const char *val) {
+bool SettingLoader::setBeerSetting(const char *val) {
+  temperature newTemp;
+  if (!parseTemp(val, newTemp))
+    return false;
+
   char annotation[128];
   snprintf(annotation, sizeof(annotation), "Beer temp set to %s", val);
-
-  temperature newTemp = stringToTemp(val);
 
   if (tempControl.cs.mode == 'p') {
     // this excludes gradual updates under 0.2 degrees
@@ -206,14 +285,19 @@ void SettingLoader::setBeerSetting(const char *val) {
   piLink.sendStateNotification(annotation);
 
   tempControl.setBeerTemp(newTemp);
+  return true;
 }
 
 /**
  * Set the target fridge temperature
  * @param val - New temp value
+ * @return false if it is not a temperature, in which case nothing changes
  */
-void SettingLoader::setFridgeSetting(const char *val) {
-  temperature newTemp = stringToTemp(val);
+bool SettingLoader::setFridgeSetting(const char *val) {
+  temperature newTemp;
+  if (!parseTemp(val, newTemp))
+    return false;
+
   if (tempControl.cs.mode == 'f') {
     char annotation[128];
     snprintf(annotation, sizeof(annotation), "Fridge temp set to %s in web interface", val);
@@ -222,4 +306,5 @@ void SettingLoader::setFridgeSetting(const char *val) {
   }
 
   tempControl.setFridgeTemp(newTemp);
+  return true;
 }

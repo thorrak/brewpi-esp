@@ -26,6 +26,7 @@
 class SettingLoader {
 public:
   static void processSettingKeypair(JsonPair kv);
-  static void setBeerSetting(const char *val);
-  static void setFridgeSetting(const char *val);
+  static bool setBeerSetting(const char *val);
+  static bool setFridgeSetting(const char *val);
+  static bool settingText(JsonVariantConst value, uint8_t decimals, char *text, size_t size);
 };
