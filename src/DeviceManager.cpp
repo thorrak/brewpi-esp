@@ -473,12 +473,15 @@ DeviceDefinition DeviceManager::readJsonIntoDeviceDef(const JsonDocument& doc) {
 		dev.deviceHardware = doc[DeviceDefinitionKeys::hardware].as<uint8_t>();
 	}
 
+	// Only the slot matters for removing a device
+	const bool removing = doc[DeviceDefinitionKeys::function].is<uint8_t>() && doc[DeviceDefinitionKeys::function].as<uint8_t>() == DEVICE_NONE;
+
 	const char* address = doc[DeviceDefinitionKeys::address].as<const char *>();
 
 	if(address) {
 	  switch(dev.deviceHardware) {
 		case DEVICE_HARDWARE_ONEWIRE_TEMP:
-			if (!parseBytes(dev.address, address, 8)) {
+			if (!parseBytes(dev.address, address, 8) && !removing) {
 				Log.warning("Ignoring device: OneWire address is not 16 hex digits.\r\n");
 				return DeviceDefinition();	// Has no slot, so updateDeviceDefinition() does nothing with it
 			}
@@ -509,7 +512,7 @@ DeviceDefinition DeviceManager::readJsonIntoDeviceDef(const JsonDocument& doc) {
 		const char* text = doc[DeviceDefinitionKeys::calibrateadjust].as<const char *>();
 		char* end;
 		const double offset = strtod(text, &end);
-		if (*text != '\0' && (end == text || *end != '\0' || !std::isfinite(offset))) {
+		if (!removing && *text != '\0' && (end == text || *end != '\0' || !std::isfinite(offset))) {
 			Log.warning("Ignoring device: calibration is not a number.\r\n");
 			return DeviceDefinition();	// Has no slot, so updateDeviceDefinition() does nothing with it
 		}

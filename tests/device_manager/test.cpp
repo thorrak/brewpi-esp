@@ -185,6 +185,19 @@ static void rejects_device_updates_with_a_bad_calibration() {
     assert(eepromManager.fetchDevice(2).hw.calibration == 0);
 }
 
+// Only the slot matters for removing a device.
+static void removes_devices_whatever_else_is_sent() {
+    for (const std::string& rest : {std::string(R"("a":"")"), std::string(R"("a":"nonsense")"),
+                                    R"("a":")" + probe + R"(","j":"None")"}) {
+        erase();
+        update(onewire(2, DEVICE_CHAMBER_TEMP, probe));
+        assert(eepromManager.fetchDevice(2).deviceFunction == DEVICE_CHAMBER_TEMP);
+        update(R"({"i":2,"c":0,"b":0,"f":0,"h":2,)" + rest + "}");
+        assert(eepromManager.fetchDevice(2).deviceFunction == DEVICE_NONE);
+        assert(!tempControl.fridgeSensor->isConnected());
+    }
+}
+
 static void accepts_the_addresses_other_hardware_sends() {
     erase();
     // Pins have no address, but a client may send an empty or all-zero one.
@@ -699,6 +712,7 @@ int main() {
     parses_only_whole_addresses();
     rejects_device_updates_with_a_bad_address();
     rejects_device_updates_with_a_bad_calibration();
+    removes_devices_whatever_else_is_sent();
     accepts_the_addresses_other_hardware_sends();
     ignores_saved_devices_with_a_bad_address();
     std::cout << "Device addresses passed\n";
