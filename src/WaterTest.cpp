@@ -62,7 +62,7 @@ SemaphoreHandle_t mutex = nullptr;
 QueueHandle_t samples = nullptr;
 std::atomic<bool> initialized{false}, owned{false}, running{false}, overflow{false};
 // An interrupted save before acquisition started must not resume normal control
-// on boot, but an explicit new Start may replace its empty recording.
+// on boot, but an explicit resume or new Start may discard its empty recording.
 std::atomic<bool> startupHold{false};
 std::atomic<bool> uploaderBusy{false};
 std::atomic<bool> backgroundServicesReady{false};
@@ -1409,8 +1409,8 @@ void recoverDataset() {
     forceOff();
     uploadState = "not_submitted";
     reason = "The controller restarted before the test began. No measurements were recorded. "
-             "You can start a new test; outputs remain off.";
-    return; // Keep all files until the user explicitly starts another test.
+             "Resume normal control or start a new test; outputs remain off until then.";
+    return; // Keep all files until the user explicitly resumes or starts another test.
   }
   // Damaged files stay protected from a new test. A resume already saved for
   // this manifest still stands, so a restart must not take control away again.
@@ -1636,10 +1636,11 @@ bool requestStart(JsonVariantConst body, std::string &error) {
     return false;
   }
   Guard lock;
-  if (recoveryBlocked || owned || running || uploaderBusy || uploaderTaskActive ||
+  if (recoveryBlocked || owned || running || queuedResume || uploaderBusy || uploaderTaskActive ||
       (!manifest.isNull() && uploadState != "submitted" && uploadState != "not_submitted")) {
-    error = owned || running ? "Finish or stop the current test and resume normal control before another test."
-                             : "Wait for the current test's submission to finish before another test.";
+    error = owned || running || queuedResume
+                ? "Finish or stop the current test and resume normal control before another test."
+                : "Wait for the current test's submission to finish before another test.";
     return false;
   }
   if (!body.is<JsonObjectConst>() || body["consent"] != true || body["water_confirmed"] != true) {
@@ -1742,6 +1743,17 @@ bool requestResume(JsonVariantConst, std::string &error) {
     return false;
   }
   Guard lock;
+  if (startupHold && !owned && !running) {
+    // Nothing was recorded and no pump command was issued. The empty journal is
+    // what restores this hold on every boot, and it is removed first: once it is
+    // gone a power cut cannot bring the hold back.
+    if (!removePreviousDataset() && fs_exists(journalPath)) {
+      error = "Unable to remove the interrupted test's empty files; outputs remain off.";
+      return false;
+    }
+    queuedResume = true;
+    return true;
+  }
   if (!owned || running || !queuedStart.empty()) {
     error = "Stop the active test before resuming normal control.";
     return false;
@@ -1794,8 +1806,13 @@ void tick() {
     forceOff();
   if (queuedResume) {
     queuedResume = false;
+    if (startupHold) {
+      savedControl = tempControl.cs; // The hold never replaced the loaded settings.
+      uploadState = "idle";
+    }
     tempControl.resumeAfterWaterTest(savedControl);
     owned = false;
+    startupHold = false;
     if (uploadState == "submitted")
       removePreviousDataset();
     reason = "Normal control resumed.";
@@ -1879,8 +1896,8 @@ void status(JsonDocument &doc) {
   doc["can_start"] = !recoveryBlocked && !owned && !running && !uploaderBusy && !uploaderTaskActive &&
                      (manifest.isNull() || uploadState == "submitted" || uploadState == "not_submitted") &&
                      check.empty();
-  doc["can_resume"] = owned && !running && queuedStart.empty() &&
-                      manifest["prior_control"]["mode"].is<const char *>();
+  doc["can_resume"] = !running && queuedStart.empty() &&
+                      (startupHold || (owned && manifest["prior_control"]["mode"].is<const char *>()));
   auto p = doc["preflight"].to<JsonObject>();
   p["ready"] = check.empty();
   p["reason"] = check;

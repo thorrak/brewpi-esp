@@ -191,7 +191,7 @@ describe('water-test setup and resume UI', () => {
     it.each([true, false])('offers interrupted-start setup with live preflight ready=%s while showing held-off control', async (ready) => {
         Object.assign(waterTest.status, {
             test_id: null, active: false, control_owned: true, startup_interrupted: true,
-            can_start: ready, can_resume: false, reason: 'Setup was interrupted before the test began. Start a new test when ready.',
+            can_start: ready, can_resume: true, reason: 'Setup was interrupted before the test began. Resume normal control or start a new test.',
         });
         waterTest.status.preflight.reason = ready ? '' : 'Waiting for a fresh valid beer probe reading.';
         const html = await render();
@@ -201,7 +201,8 @@ describe('water-test setup and resume UI', () => {
         expect(html).toContain(i18n.global.t('water_test.prepare_title'));
         expect(html).toContain('id="water-volume"');
         expect(/<fieldset[^>]*disabled/.test(html)).toBe(!ready);
-        expect(html).not.toContain(i18n.global.t('water_test.resume'));
+        // Resume must not depend on the new test's preflight.
+        expect(html).toMatch(/<button(?![^>]*disabled)[^>]*>Resume saved temperature control<\/button>/);
         expect(html).not.toContain(i18n.global.t('water_test.restored'));
         if (!ready) expect(html).toContain(waterTest.status.preflight.reason);
     });

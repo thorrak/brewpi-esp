@@ -120,6 +120,17 @@ with tempfile.TemporaryDirectory(prefix='water-test-backend-') as temp:
             arguments.recovery_fixture_dir.mkdir(parents=True, exist_ok=True)
             name = 'recovered-controller-observation.json'
             (arguments.recovery_fixture_dir / name).write_bytes((reboot / name).read_bytes())
+    # A start cut short before its manifest is saved holds outputs off on every
+    # boot until the user resumes or starts again. Resuming is safe at any cut.
+    for syncs in [1, 2]:
+        for state, then in [('startup_resume', 'idle'), ('startup_resume_failed_start', 'idle'),
+                            ('startup_resume_race', 'idle'), ('startup_resume_refusals', None),
+                            *((f'startup_resume_cut_{n}', 'cleanup_cut') for n in range(1, syncs + 2))]:
+            reboot = build / f'startup_{syncs}_{state}'
+            for scenario in [f'startup_cut_{syncs}_before_reboot', f'{state}_after_reboot',
+                             then and f'{then}_after_reboot']:
+                if scenario:
+                    subprocess.run([str(binary), scenario, str(reboot)], check=True)
     # A saved resume must survive every restart, including one saved after the damage.
     for damage in ['journal_lost', 'journal_changed', 'finish', 'boot']:
         for before, states in [('resumed', ['released', 'released']), ('held', ['held', 'released']),

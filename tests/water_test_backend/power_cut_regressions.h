@@ -136,6 +136,105 @@ void verifyDamagedHeld() {
   assert(tempControl.cs.mode == 'b' && tempControl.cs.beerSetting == 10000);
   verifyDamagedRecordingProtected();
 }
+// Cut power inside the real start sequence, while the metadata reserve (first
+// sync) or the manifest (second sync) is being written.
+void cutPowerDuringStartup(int syncs) {
+  fresh(2);
+  auto request = survey();
+  std::string error;
+  assert(WaterTest::requestStart(request, error));
+  Native::fsyncHook = [&syncs] {
+    if (--syncs == 0)
+      throw Native::PowerCut{};
+  };
+  try {
+    WaterTest::tick();
+  } catch (const Native::PowerCut &) {
+    assert(!WaterTest::active() && tempControl.pump.edges.empty());
+    assert(std::filesystem::file_size(Native::root + WaterTest::journalPath) == 0);
+    assert(!fs_exists(WaterTest::manifestPath));
+    WaterTest::program.releaseHistory(); // RAM does not outlive the power cut.
+    return;
+  }
+  assert(false);
+}
+void verifyStartupHeld() {
+  assert(WaterTest::startupHold && WaterTest::controlOwned() && !WaterTest::owned && !WaterTest::active());
+  // Settings load after recovery and must survive the hold.
+  tempControl.cs.beerSetting = 4321;
+  tempControl.cooler->setActive(true);
+  WaterTest::tick();
+  assert(!WaterTest::physicalPump() && !WaterTest::physicalHeat() && Native::resumes == 0);
+  tempControl.pump.edges.clear();
+  JsonDocument state;
+  WaterTest::status(state);
+  assert(state["startup_interrupted"] == true && state["can_resume"] == true);
+  assert(state["can_start"] == false); // No probe reading yet: resume needs no preflight.
+}
+void resumeInterruptedStartup() {
+  JsonDocument release;
+  std::string error;
+  assert(WaterTest::requestResume(release, error));
+  assert(WaterTest::controlOwned()); // The control loop makes the handoff.
+  fresh(2);
+  assert(!WaterTest::controlOwned() && Native::resumes == 1);
+  assert(tempControl.cs.mode == 'b' && tempControl.cs.beerSetting == 4321);
+  assert(tempControl.pump.edges.empty() && tempControl.heat.edges.empty());
+  assert(storedFiles() == 0);
+  JsonDocument state;
+  WaterTest::status(state);
+  assert(state["startup_interrupted"] == false && state["control_owned"] == false);
+  assert(state["can_resume"] == false && state["can_start"] == true && state["upload_status"] == "idle");
+  assert(!WaterTest::requestResume(release, error));
+}
+void verifyStartupResume(const std::string &scenario) {
+  verifyStartupHeld();
+  JsonDocument release;
+  std::string error;
+  auto request = survey();
+  if (scenario == "startup_resume_refusals_after_reboot") {
+    Native::removeFailurePath = WaterTest::journalPath;
+    assert(!WaterTest::requestResume(release, error) && !error.empty());
+    WaterTest::tick();
+    assert(WaterTest::startupHold && WaterTest::controlOwned() && Native::resumes == 0);
+    Native::removeFailurePath.clear();
+    fresh(2);
+    assert(WaterTest::requestStart(request, error));
+    assert(!WaterTest::requestResume(release, error));
+    WaterTest::tick();
+    assert(WaterTest::active() && !WaterTest::startupHold);
+    assert(!WaterTest::requestResume(release, error));
+    WaterTest::tick();
+    assert(WaterTest::active() && WaterTest::controlOwned() && Native::resumes == 0);
+  } else if (scenario == "startup_resume_race_after_reboot") {
+    fresh(2);
+    assert(WaterTest::requestResume(release, error));
+    // A test accepted here would lose control to the resume still in the queue.
+    assert(!WaterTest::requestStart(request, error));
+    WaterTest::tick();
+    assert(!WaterTest::controlOwned() && !WaterTest::active() && Native::resumes == 1);
+  } else if (scenario == "startup_resume_failed_start_after_reboot") {
+    extendedSettings.glycol = false;
+    fresh(2);
+    assert(WaterTest::requestStart(request, error));
+    WaterTest::tick();
+    assert(!WaterTest::active() && WaterTest::startupHold && storedFiles() == 0);
+    extendedSettings.glycol = true;
+    resumeInterruptedStartup();
+  } else if (scenario.rfind("startup_resume_cut_", 0) == 0) {
+    Native::removalsBeforePowerCut = requestedCut(scenario);
+    try {
+      WaterTest::requestResume(release, error);
+    } catch (const Native::PowerCut &) {
+      assert(WaterTest::controlOwned() && Native::resumes == 0);
+      return;
+    }
+    assert(false);
+  } else {
+    assert(scenario == "startup_resume_after_reboot");
+    resumeInterruptedStartup();
+  }
+}
 bool powerCutRegression(const std::string &scenario) {
   if (scenario == "cleanup_cut_after_reboot")
     verifyReleasedAndRestart();
@@ -143,6 +242,10 @@ bool powerCutRegression(const std::string &scenario) {
     cutPowerDuringCleanup(requestedCut(scenario));
   else if (scenario.rfind("old_cleanup_", 0) == 0)
     interruptOldCleanup(scenario);
+  else if (scenario.rfind("startup_cut_", 0) == 0)
+    cutPowerDuringStartup(requestedCut(scenario));
+  else if (scenario.rfind("startup_resume_", 0) == 0)
+    verifyStartupResume(scenario);
   else if (scenario == "damaged_released_after_reboot")
     verifyDamagedReleased();
   else if (scenario == "damaged_held_after_reboot")

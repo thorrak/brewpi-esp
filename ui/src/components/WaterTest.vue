@@ -70,7 +70,7 @@
         </div>
         <div v-if="!status.active && status.control_owned" class="notice notice-info mt-5">
           <p class="font-medium">{{ t('water_test.control_off') }}</p>
-          <button v-if="!status.startup_interrupted" type="button" class="button button-primary mt-3" :disabled="busy !== '' || !status.can_resume" @click="sendAction('resume')">{{ busy === 'resume' ? t('water_test.resuming') : t('water_test.resume') }}</button>
+          <button type="button" class="button button-primary mt-3" :disabled="busy !== '' || !status.can_resume" @click="sendAction('resume')">{{ busy === 'resume' ? t('water_test.resuming') : t('water_test.resume') }}</button>
         </div>
       </section>
 

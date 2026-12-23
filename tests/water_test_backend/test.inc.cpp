@@ -692,7 +692,7 @@ int main(int argc, char **argv) {
     JsonDocument state;
     WaterTest::status(state);
     assert(state["startup_interrupted"] == true && state["control_owned"] == true);
-    assert(state["can_start"] == true && state["can_resume"] == false);
+    assert(state["can_start"] == true && state["can_resume"] == true);
     assert(state["upload_status"] == "not_submitted" && WaterTest::manifest.isNull());
     auto d = survey();
     d["consent"] = false;
@@ -725,6 +725,8 @@ int main(int argc, char **argv) {
     JsonDocument state;
     WaterTest::status(state);
     assert(state["can_start"] == false && state["can_resume"] == false);
+    JsonDocument release;
+    assert(!WaterTest::requestResume(release, error));
     uploadOnce();
     assert(Native::payloads.empty());
     assert(files == std::distance(std::filesystem::directory_iterator(Native::root),
