@@ -87,7 +87,7 @@
                           v-if="new_function === 5 || new_function === 6 || new_function === 9">
                       <label for="calibration" class="absolute -top-2 left-2 -mt-px inline-block px-1 bg-white text-xs font-medium text-gray-900">{{ $t("sensors.assign_sensor_modal.calibration_offset_header") }}</label>
                       <input type="text" ref="calibration" v-model="new_calibration" id="calibration" class="border-0 p-0 text-gray-900 placeholder-gray-500 focus:ring-0 sm:text-sm flex-1" placeholder="0.0" />
-                      <span class="flex-none w-auto min-w-max max-w-max">&deg; C <!-- TODO - Convert to/from celsius using Javascript --></span>
+                      <span class="flex-none w-auto min-w-max max-w-max">&deg; {{ calibration_unit }}</span>
                     </div>
                     <!-- Calibration Warning -->
                     <span v-if="new_function === 5 || new_function === 6 || new_function === 9" class="flex-none w-auto min-w-max max-w-max" v-html="$t('sensors.assign_sensor_modal.calibration_offset_rounding_note')"></span>
@@ -257,20 +257,39 @@ export default {
       required: true,
     },
   },
+  computed: {
+    // The controller reads and reports calibration in the unit it displays. Blank until that is known.
+    calibration_unit() {
+      return ['C', 'F'].includes(this.TempControlStore.tempFormat) ? this.TempControlStore.tempFormat : '';
+    },
+  },
   methods: {
+    // Returns a message if the controller cannot store this calibration offset
+    calibrationError: function(calibration) {
+      if(!this.calibration_unit)
+        return `The temperature unit is not known yet. Please try again in a few seconds`;
+
+      // The controller stores sixteenths of a degree C in one signed byte
+      let sixteenths = Math.round(calibration * 16 * (this.calibration_unit === 'F' ? 5 / 9 : 1));
+      if(sixteenths >= -128 && sixteenths <= 127)
+        return "";
+      let range = this.calibration_unit === 'F' ? '-14.4 and 14.2' : '-8 and 7.9';
+      return `Calibration offset must be a number between ${range} degrees ${this.calibration_unit}`;
+    },
+
     // submit the form to our backend api
     submitForm: function() {
 
-      let calibration_sendable = parseFloat(this.new_calibration);
+      // Number() would read a blank as 0
+      let calibration_text = String(this.new_calibration).trim();
+      let calibration_sendable = calibration_text === "" ? NaN : Number(calibration_text);
       let function_sendable = parseInt(this.new_function);
+      let is_temp_sensor = function_sendable === 5 || function_sendable === 6 || function_sendable === 9;
 
       // Validate the information in the form
-      this.form_error_message = "";
-
-      if(calibration_sendable <= -10 || calibration_sendable >= 10) {
-        this.form_error_message = `Calibration offset must be between -10 and 10 degrees`;
+      this.form_error_message = is_temp_sensor ? this.calibrationError(calibration_sendable) : "";
+      if(this.form_error_message)
         return;
-      }
 
       // Pre-populate the device definition with the starting values
       let device_definition = this.$props.sensor.convertToBrewPi();
@@ -281,7 +300,7 @@ export default {
         device_definition.x = this.new_invert;
 
       // Update the calibration, but only if it's a temperature sensor
-      if(function_sendable === 5 || function_sendable === 6 || function_sendable === 9)
+      if(is_temp_sensor)
         device_definition.j = calibration_sendable;
 
       if(device_definition.i === -1) {

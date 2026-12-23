@@ -3,7 +3,9 @@
 #include "EepromStructs.h"
 #include "ESPEepromAccess.h"
 #include "JsonKeys.h"
+#include "NumberFormats.h"
 #include "PiLink.h"
+#include "TempControl.h"
 
 #ifdef HAS_BLUETOOTH
 #include <NimBLEDevice.h>
@@ -13,6 +15,25 @@
 #ifdef EXTERN_SENSOR_ACTUATOR_SUPPORT
 #include "tplink/TPLinkScanner.h"
 #endif
+
+// Calibration in sixteenths of a degree C. This is only in the saved file. Clients get and send it in the display unit.
+constexpr auto calibrationSixteenths = "cal16";
+
+
+static bool isTempSensor(DeviceHardware hardware) {
+    return hardware == DEVICE_HARDWARE_ONEWIRE_TEMP || hardware == DEVICE_HARDWARE_BLUETOOTH_INKBIRD || hardware == DEVICE_HARDWARE_BLUETOOTH_TILT;
+}
+
+
+/**
+ * \brief Read the calibration from a file that was saved without calibrationSixteenths
+ *
+ * The text is in the unit that was displayed when it was saved. At startup the devices are loaded before that unit is,
+ * so it is read as Celsius then, whatever it was.
+ */
+static fixed4_4 legacyCalibration(const char* text) {
+    return fixed4_4(stringToTempDiff(text) >> (TEMP_FIXED_POINT_BITS - TEMP_CALIBRATION_OFFSET_PRECISION));
+}
 
 
 void DeviceConfig::toJson(JsonDocument &doc) {
@@ -77,9 +98,9 @@ void DeviceConfig::toJson(JsonDocument &doc) {
     }
 #endif
 
-	if (deviceHardware==DEVICE_HARDWARE_ONEWIRE_TEMP || deviceHardware==DEVICE_HARDWARE_BLUETOOTH_INKBIRD || deviceHardware==DEVICE_HARDWARE_BLUETOOTH_TILT) {
+	if (isTempSensor(deviceHardware)) {
 		char buf[17];
-		tempDiffToString(buf, temperature(hw.calibration<<(TEMP_FIXED_POINT_BITS - TEMP_CALIBRATION_OFFSET_PRECISION)), 3, 8);
+		snprintf(buf, sizeof(buf), "%.3f", calibrationToDisplay(hw.calibration, tempControl.cc.tempFormat));
     	doc[DeviceDefinitionKeys::calibrateadjust] = buf;
 	}
 }
@@ -126,8 +147,10 @@ void DeviceConfig::fromJson(JsonDocument json_doc) {
 #endif
     }
 
-	if (json_doc[DeviceDefinitionKeys::calibrateadjust].is<const char *>()) {
-        hw.calibration = fixed4_4(stringToTempDiff(json_doc[DeviceDefinitionKeys::calibrateadjust].as<const char *>()) >> (TEMP_FIXED_POINT_BITS - TEMP_CALIBRATION_OFFSET_PRECISION));
+	if (json_doc[calibrationSixteenths].is<int8_t>()) {
+        hw.calibration = json_doc[calibrationSixteenths];
+	} else if (json_doc[DeviceDefinitionKeys::calibrateadjust].is<const char *>()) {
+        hw.calibration = legacyCalibration(json_doc[DeviceDefinitionKeys::calibrateadjust].as<const char *>());
 	}
 
     // {
@@ -153,6 +176,8 @@ void DeviceConfig::storeToFilesystem(uint8_t devID) {
     deviceFilename(fname, devID);
 
     toJson(doc);
+    // The text stays in the file as well, because older firmware reads only that
+    if(isTempSensor(deviceHardware)) doc[calibrationSixteenths] = hw.calibration;
 
     writeJsonToFile(fname, doc);  // Write the json to the file
 }

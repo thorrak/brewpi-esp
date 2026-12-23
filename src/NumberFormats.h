@@ -26,3 +26,6 @@ void printBytes(const uint8_t *data, uint8_t len, char *buf);
 
 void addressToBytes(uint64_t address, uint8_t *bytes);
 uint64_t bytesToAddress(const uint8_t *bytes);
+
+int8_t calibrationFromDisplay(double offset, char tempFormat);
+double calibrationToDisplay(int8_t calibration, char tempFormat);

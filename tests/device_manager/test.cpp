@@ -14,7 +14,9 @@
 #endif
 #include "tplink/TPLinkScanner.h"
 #undef NDEBUG
+#include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <iostream>
 #include <string>
 
@@ -528,6 +530,139 @@ static void compares_with_the_device_in_use() {
     assert(relay_on(27) && !relay_on(26));
 }
 
+// ---- Calibration ----
+
+// Calibration as the web page and Fermentrack see it.
+static std::string shown_calibration(int slot) {
+    DeviceConfig device = eepromManager.fetchDevice(slot);
+    JsonDocument doc;
+    device.toJson(doc);
+    assert(doc["cal16"].isNull());  // The stored form is for the file only, not for clients.
+    return doc[DeviceDefinitionKeys::calibrateadjust].as<std::string>();
+}
+
+static int stored_calibration(int slot) { return eepromManager.fetchDevice(slot).hw.calibration; }
+
+static void set_unit(char unit) {
+    tempControl.cc.tempFormat = unit;
+    tempControl.storeConstants();
+}
+
+static void every_calibration_survives_a_restart(char unit) {
+    erase();
+    set_unit(unit);
+    update(onewire(2, DEVICE_CHAMBER_TEMP, fridge_probe));
+    update(onewire(3, DEVICE_CHAMBER_ROOM_TEMP, beer_probe));
+    connect_probe(fridge_probe, 20);
+    for (int value = -128; value <= 127; ++value) {
+        DeviceConfig device = eepromManager.fetchDevice(2);
+        device.hw.calibration = value;
+        eepromManager.storeDevice(device, 2);
+        assert(stored_calibration(2) == value);
+        const std::string shown = shown_calibration(2);
+        const double exact = value / 16.0 * (unit == 'F' ? 1.8 : 1);
+        assert(std::fabs(std::stod(shown) - exact) <= 0.00051);
+
+        restart();
+        assert(tempControl.cc.tempFormat == unit);
+        assert(stored_calibration(2) == value && shown_calibration(2) == shown);
+        assert(tempControl.fridgeSensor->sensor().read() == intToTemp(20) + value * 32);
+
+        // A client may send back what it was shown, as text or as a number.
+        update(onewire(3, DEVICE_CHAMBER_ROOM_TEMP, beer_probe, ",\"j\":\"" + shown + "\""));
+        assert(stored_calibration(3) == value);
+        update(onewire(3, DEVICE_CHAMBER_ROOM_TEMP, beer_probe, ",\"j\":" + shown));
+        assert(stored_calibration(3) == value);
+    }
+}
+
+static void entered_calibration_is_rounded_to_the_nearest_step(char unit) {
+    erase();
+    set_unit(unit);
+    const double per_step = (unit == 'F' ? 1.8 : 1) / 16;
+    for (int hundredths = -2000; hundredths <= 2000; ++hundredths) {
+        const double entered = hundredths / 100.0;
+        const std::string text = std::to_string(entered);
+        const double applied = [&] {
+            const auto device = DeviceManager::readJsonIntoDeviceDef(parse(onewire(2, 5, probe, ",\"j\":" + text)));
+            const auto same = DeviceManager::readJsonIntoDeviceDef(parse(onewire(2, 5, probe, ",\"j\":\"" + text + "\"")));
+            assert(device.calibrationAdjust == same.calibrationAdjust);
+            return device.calibrationAdjust * per_step;
+        }();
+        // Out of range values stop at the limit instead of changing sign.
+        const double possible = std::min(std::max(entered, -128 * per_step), 127 * per_step);
+        assert(std::fabs(applied - possible) <= per_step / 2 + 1e-9);
+    }
+    for (const char* text : {"\"\"", "\"abc\"", "\"nan\"", "null"})
+        assert(DeviceManager::readJsonIntoDeviceDef(parse(onewire(2, 5, probe, std::string(",\"j\":") + text))).calibrationAdjust == 0);
+    assert(DeviceManager::readJsonIntoDeviceDef(parse(onewire(2, 5, probe, ",\"j\":1e300"))).calibrationAdjust == 127);
+    assert(DeviceManager::readJsonIntoDeviceDef(parse(onewire(2, 5, probe, ",\"j\":\"-inf\""))).calibrationAdjust == -128);
+}
+
+static void calibration_does_not_drift() {
+    erase();
+    connect_probe(fridge_probe, 20);
+    set_unit('F');
+    update(onewire(2, DEVICE_CHAMBER_TEMP, fridge_probe, R"(,"j":1.0)"));
+    assert(stored_calibration(2) == 9 && shown_calibration(2) == "1.012");
+    for (int i = 0; i < 5; ++i) {
+        update(onewire(2, DEVICE_CHAMBER_TEMP, fridge_probe, ",\"j\":\"" + shown_calibration(2) + "\""));
+        restart();
+        assert(stored_calibration(2) == 9 && shown_calibration(2) == "1.012");
+    }
+    set_unit('C');
+    assert(shown_calibration(2) == "0.562");
+    restart();
+    assert(stored_calibration(2) == 9);
+#ifdef HAS_BLUETOOTH
+    set_unit('F');
+    update(R"({"i":3,"c":1,"b":1,"f":9,"h":6,"a":"df:02:b9:9d:38:25","j":-3.0})");
+    update(R"({"i":2,"c":1,"b":0,"f":5,"h":5,"a":"49:42:06:00:05:08","j":3.0})");
+    restart();
+    assert(stored_calibration(3) == -27 && stored_calibration(2) == 27);
+#endif
+}
+
+// Files from before the raw value was saved hold only text in the display unit, and the unit is not known when they are
+// read. How they are read is unchanged, and they stay as they are until the device is changed.
+static void older_files_are_read_as_before() {
+    // These were read from the files by the firmware before this change.
+    const struct { const char* text; int calibration; } saved[] = {
+        {"0.898", 14}, {"2.924", 46}, {"-3.037", -49}, {"1.000", 16}, {"0.000", 0}, {"-0.063", -1}, {"7.938", 127}, {"-14.400", 25},
+    };
+    for (const auto& device : saved) {
+        for (char unit : {'C', 'F'}) {
+            erase();
+            connect_probe(fridge_probe, 20);
+            set_unit(unit);
+            const std::string old = R"({"c":1,"b":0,"f":5,"h":2,"p":)" + std::to_string(oneWirePin) +
+                R"(,"x":false,"d":false,"a":")" + fridge_probe + R"(","j":")" + device.text + "\"}";
+            write_file(2, old);
+            restart();
+            assert(stored_calibration(2) == device.calibration);
+            // Fermentrack sending the same device back is not a change.
+            update(onewire(2, DEVICE_CHAMBER_TEMP, fridge_probe, ",\"j\":\"" + shown_calibration(2) + "\""));
+            restart();
+            assert(read_file(2) == old);
+            update(onewire(2, DEVICE_CHAMBER_TEMP, fridge_probe, R"(,"j":0.5)"));
+            restart();
+            assert(stored_calibration(2) == (unit == 'F' ? 4 : 8));
+        }
+    }
+}
+
+// Older firmware ignores the new key and reads the text.
+static void saved_text_is_kept_for_older_firmware() {
+    erase();
+    set_unit('F');
+    update(onewire(2, DEVICE_CHAMBER_TEMP, fridge_probe, R"(,"j":1.0)"));
+    const JsonDocument doc = parse(read_file(2));
+    assert(doc[DeviceDefinitionKeys::calibrateadjust] == "1.012");
+    assert(doc["cal16"] == 9);
+    update(cooler_on_pin);
+    assert(read_file(0).find("\"j\"") == std::string::npos && read_file(0).find("cal16") == std::string::npos);
+}
+
 int main() {
     parses_only_whole_addresses();
     rejects_device_updates_with_a_bad_address();
@@ -549,4 +684,13 @@ int main() {
     relay_in_a_slot_that_held_a_sensor();
     compares_with_the_device_in_use();
     std::cout << "Device replacement passed\n";
+
+    for (char unit : {'C', 'F'}) {
+        every_calibration_survives_a_restart(unit);
+        entered_calibration_is_rounded_to_the_nearest_step(unit);
+    }
+    calibration_does_not_drift();
+    older_files_are_read_as_before();
+    saved_text_is_kept_for_older_firmware();
+    std::cout << "Calibration passed\n";
 }

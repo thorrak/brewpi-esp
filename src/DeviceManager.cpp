@@ -500,14 +500,9 @@ DeviceDefinition DeviceManager::readJsonIntoDeviceDef(const JsonDocument& doc) {
   }
 
 	if(doc[DeviceDefinitionKeys::calibrateadjust].is<double>()) {
-		temperature tempDiff = 0;
-		char buff[10];
-		snprintf(buff, sizeof(buff), "%.6f", doc[DeviceDefinitionKeys::calibrateadjust].as<double>());
-		tempDiff = stringToTempDiff(buff);
-		dev.calibrationAdjust = fixed4_4(tempDiff >> (TEMP_FIXED_POINT_BITS - TEMP_CALIBRATION_OFFSET_PRECISION));
+		dev.calibrationAdjust = calibrationFromDisplay(doc[DeviceDefinitionKeys::calibrateadjust].as<double>(), tempControl.cc.tempFormat);
 	} else if(doc[DeviceDefinitionKeys::calibrateadjust].is<const char *>()) {
-		temperature tempDiff = stringToTempDiff(doc[DeviceDefinitionKeys::calibrateadjust].as<const char *>());
-		dev.calibrationAdjust = fixed4_4(tempDiff >> (TEMP_FIXED_POINT_BITS - TEMP_CALIBRATION_OFFSET_PRECISION));
+		dev.calibrationAdjust = calibrationFromDisplay(strtod(doc[DeviceDefinitionKeys::calibrateadjust].as<const char *>(), nullptr), tempControl.cc.tempFormat);
 	}
 
 	// dev.id defaults to -1, so if this fails, the device won't get processed by deviceManager.updateDeviceDefinition

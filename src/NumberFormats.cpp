@@ -19,6 +19,7 @@
  */
 
 #include "NumberFormats.h"
+#include <math.h>
 #include <string.h>
 
 static uint8_t hexValue(char c) {
@@ -69,4 +70,24 @@ uint64_t bytesToAddress(const uint8_t *bytes) {
   uint64_t address;
   memcpy(&address, bytes, 8);
   return address;
+}
+
+/**
+ * \brief Convert a calibration offset in the display unit to the nearest sixteenth of a degree C
+ *
+ * Offsets that do not fit stop at the lowest or highest one that does.
+ */
+int8_t calibrationFromDisplay(double offset, char tempFormat) {
+  const double sixteenths = offset * 16 * (tempFormat == 'F' ? 5.0 / 9.0 : 1.0);
+  if (isnan(sixteenths)) return 0;
+  if (sixteenths <= INT8_MIN) return INT8_MIN;
+  if (sixteenths >= INT8_MAX) return INT8_MAX;
+  return (int8_t)lround(sixteenths);
+}
+
+/**
+ * \brief Convert a calibration offset in sixteenths of a degree C to the display unit
+ */
+double calibrationToDisplay(int8_t calibration, char tempFormat) {
+  return calibration / 16.0 * (tempFormat == 'F' ? 1.8 : 1.0);
 }
