@@ -212,6 +212,8 @@
   "extended_settings": {
     "controller_settings": "Controller Settings",
     "controller_settings_msg": "Controller-wide settings that impact operation",
+    "load_failed": "Some settings could not be loaded from the controller, so they cannot be changed yet. Check your connection and try again.",
+    "retry_load": "Try Again",
     "glycol_mode": "Glycol Mode",
     "glycol_mode_desc": "(Modifies the controller to manage a glycol pump for temperature control rather than compressor-based cooling)",
     "glycol_mode_warning": "Enabling Glycol Mode will stop any active temperature control. You will need to set a new control mode after saving this setting.",

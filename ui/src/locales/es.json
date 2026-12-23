@@ -205,6 +205,8 @@
   "extended_settings": {
     "controller_settings": "Configuración del controlador",
     "controller_settings_msg": "Configuraciones a nivel del controlador que afectan el funcionamiento",
+    "load_failed": "No se pudieron cargar algunas configuraciones del controlador, por lo que todavía no se pueden cambiar. Compruebe la conexión e inténtelo de nuevo.",
+    "retry_load": "Intentar de nuevo",
     "rotate_tft": "Rotar TFT",
     "rotate_tft_desc": "(Rota una pantalla TFT si actualmente está al revés)",
     "reset_screen_on_pin": "Restablecer pantalla al cambiar el pin",

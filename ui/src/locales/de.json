@@ -205,6 +205,8 @@
   "extended_settings": {
     "controller_settings": "Controller-Einstellungen",
     "controller_settings_msg": "Controller-weite Einstellungen, die den Betrieb beeinflussen",
+    "load_failed": "Einige Einstellungen konnten nicht vom Controller geladen werden und können daher noch nicht geändert werden. Bitte überprüfen Sie die Verbindung und versuchen Sie es erneut.",
+    "retry_load": "Erneut versuchen",
     "rotate_tft": "TFT drehen",
     "rotate_tft_desc": "(Dreht ein TFT-Display, wenn es derzeit auf dem Kopf steht)",
     "reset_screen_on_pin": "Bildschirm zurücksetzen bei Pin-Umschaltung",

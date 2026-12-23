@@ -205,6 +205,8 @@
   "extended_settings": {
     "controller_settings": "Controllerinstellingen",
     "controller_settings_msg": "Instellingen voor de hele controller die de werking beïnvloeden",
+    "load_failed": "Sommige instellingen konden niet van de controller worden geladen en kunnen daarom nog niet worden gewijzigd. Controleer de verbinding en probeer het opnieuw.",
+    "retry_load": "Opnieuw proberen",
     "rotate_tft": "TFT draaien",
     "rotate_tft_desc": "(Draait een TFT-display als het momenteel ondersteboven staat)",
     "reset_screen_on_pin": "Reset scherm bij pin-wissel",
