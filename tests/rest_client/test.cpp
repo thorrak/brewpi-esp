@@ -471,6 +471,144 @@ static void test_unusable_registration_reply_is_an_endpoint_error() {
            UpstreamSettings::upstreamRegErrorT::REGISTRATION_ENDPOINT_ERR);
 }
 
+// --- Values of the wrong kind ---------------------------------------------------
+
+static std::string constants_with(const std::string& key, const std::string& value) {
+    JsonDocument doc;
+    assert(!deserializeJson(doc, CONSTANTS));
+    assert(!doc[key].isUnbound());
+    doc[key] = serialized(value);
+    std::string text;
+    serializeJson(doc, text);
+    return text;
+}
+
+static std::string constants_in_use() {
+    const ControlConstants& cc = tempControl.cc;
+    std::string text;
+    for (int value : {int(cc.tempFormat), int(cc.tempSettingMin), int(cc.tempSettingMax), int(cc.pidMax), int(cc.Kp), int(cc.Ki),
+                      int(cc.Kd), int(cc.iMaxError), int(cc.idleRangeHigh), int(cc.idleRangeLow), int(cc.heatingTargetUpper),
+                      int(cc.heatingTargetLower), int(cc.coolingTargetUpper), int(cc.coolingTargetLower),
+                      int(cc.maxHeatTimeForEstimate), int(cc.maxCoolTimeForEstimate), int(cc.fridgeFastFilter),
+                      int(cc.fridgeSlowFilter), int(cc.fridgeSlopeFilter), int(cc.beerFastFilter), int(cc.beerSlowFilter),
+                      int(cc.beerSlopeFilter), int(cc.lightAsHeater), int(cc.rotaryHalfSteps),
+                      int(beer_sensor.fast), int(beer_sensor.slow), int(beer_sensor.slope),
+                      int(fridge_sensor.fast), int(fridge_sensor.slow), int(fridge_sensor.slope)})
+        text += std::to_string(value) + " ";
+    return text;
+}
+
+static void apply_constants(const std::string& cc, bool from_defaults) {
+    Fermentrack server;
+    if (from_defaults) boot(server);
+    respond = [&server](const Request& request) { return server(request); };
+    server.cc = cc;
+    server.flags["updated_cc"] = true;
+    run_for(60);
+    assert(!server.flags["updated_cc"]); // Asking again would only bring the same value
+}
+
+// A bad field keeps the value in use. The good ones next to it still apply.
+static void test_bad_constants_are_left_alone() {
+    JsonDocument doc;
+    assert(!deserializeJson(doc, CONSTANTS));
+    int checked = 0;
+    for (JsonPair pair : doc.as<JsonObject>()) {
+        const std::string key = pair.key().c_str();
+        std::vector<std::string> bad = {"null", "[]", "{}", "\"\"", "\"None\"", "[1]"};
+        if (pair.value().is<bool>()) bad.push_back("\"false\"");
+        else if (pair.value().is<const char*>()) bad.insert(bad.end(), {"1", "true"});
+        else bad.insert(bad.end(), {"true", "1e999", "\"nan\"", "\"1e3\"", "\"12abc\"", "\"-\"", "\".\""});
+        for (const std::string& value : bad) {
+            apply_constants(CONSTANTS, true);
+            apply_constants(CONSTANTS, false); // The unit comes last, so it counts from the second time on
+            const std::string good = constants_in_use();
+            apply_constants(constants_with(key, value), false);
+            if (constants_in_use() != good) std::cout << "  " << key << " = " << value << std::endl;
+            assert(constants_in_use() == good);
+            checked++;
+        }
+    }
+    assert(checked > 200);
+}
+
+static void test_numbers_may_be_text() {
+    apply_constants(constants_with("Kp", "\"-7.25\""), true);
+    assert(tempControl.cc.Kp == stringToFixedPoint("-7.25"));
+    apply_constants(constants_with("tempSetMax", "\"30.0 C\""), true);
+    assert(tempControl.cc.tempSettingMax == stringToTemp("30.0 C"));
+}
+
+static void test_bad_setpoint_is_left_alone() {
+    for (const char* setpoint : {"None", "null", "nan F", "F", " 68.00 F", "", "-", "68.00 K", "68.00 F ", "68,5", "1e2",
+                                 "00000000000000000068.00 F"})
+        for (char mode : {char(Modes::beerProfile), char(Modes::beerConstant), char(Modes::fridgeConstant)}) {
+            Fermentrack server;
+            boot(server);
+            tempControl.cs.mode = mode;
+            tempControl.cs.beerSetting = tempControl.cs.fridgeSetting = stringToTemp("65.00 F");
+            respond = [&](const Request& request) {
+                Reply reply = server(request);
+                if (request.url.find("/status/") != std::string::npos)
+                    reply.body = std::string(R"({"success":true,"has_messages":false,"updated_setpoint":")") + setpoint + "\"}";
+                return reply;
+            };
+            run_for(60);
+            assert(tempControl.cs.beerSetting == stringToTemp("65.00 F"));
+            assert(tempControl.cs.fridgeSetting == stringToTemp("65.00 F"));
+        }
+}
+
+static void test_good_setpoints_are_applied() {
+    for (const char* setpoint : {"68.00 F", "20.00 C", "-1.5 C", "68.5"}) {
+        Fermentrack server;
+        boot(server);
+        tempControl.cs.mode = Modes::beerConstant;
+        server.setpoint = setpoint;
+        run_for(60);
+        assert(tempControl.cs.beerSetting == stringToTemp(setpoint));
+    }
+}
+
+static void test_bad_devices_are_skipped() {
+    const std::string good = R"({"i":3,"c":1,"b":1,"f":9,"h":2,"j":" 0.500","a":"28FF641F0016034F"})";
+    const std::string good_pin = R"({"i":4,"c":1,"b":0,"f":3,"h":1,"x":1,"p":25})";
+    const std::string good_plug = R"({"i":5,"c":1,"b":0,"f":2,"h":7,"a":"0C:80:63:11:22:33","n":""})";
+    const std::string removed = R"({"i":6,"c":0,"b":0,"f":0,"h":1,"x":1,"p":26})";
+    auto with = [](std::string device, const std::string& from, const std::string& to) {
+        assert(device.find(from) != std::string::npos);
+        return device.replace(device.find(from), from.size(), to);
+    };
+    std::vector<std::string> bad = {"null", "3", "[]", "\"text\"", "{}", with(good, "\"i\":3", "\"i\":null"),
+                                    with(good, "\"i\":3", "\"i\":\"3\""), with(good, "\"i\":3", "\"i\":-1")};
+    for (const char* field : {"\"c\":1", "\"b\":1", "\"f\":9", "\"h\":2"})
+        for (const char* value : {"null", "\"1\"", "1.5", "-1", "300", "true"})
+            bad.push_back(with(good, field, std::string(field, 4) + value));
+    for (const char* value : {"null", "28", "\"\"", "\"28FF\"", "\"28FF641F0016034G\""})
+        bad.push_back(with(good, "\"28FF641F0016034F\"", value));
+    for (const char* value : {"null", "true", "1e999", "\"\"", "\" \"", "\"None\""})
+        bad.push_back(with(good, "\" 0.500\"", value));
+    for (const char* value : {"null", "\"25\"", "-1", "300"}) bad.push_back(with(good_pin, "25", value));
+    for (const char* value : {"null", "[]", "\"\""}) bad.push_back(with(good_pin, "\"x\":1", std::string("\"x\":") + value));
+    for (const char* value : {"null", "1"}) {
+        bad.push_back(with(good_plug, "\"0C:80:63:11:22:33\"", value));
+        bad.push_back(with(good_plug, "\"n\":\"\"", std::string("\"n\":") + value));
+    }
+    std::string all = "[" + good;
+    for (const std::string& device : bad) all += "," + device;
+    all += "," + good_pin + "," + good_plug + "," + removed + "]";
+
+    Fermentrack server;
+    boot(server);
+    server.devices = all;
+    server.flags["updated_devices"] = true;
+    run_for(60);
+    for (const std::string& device : deviceManager.updated)
+        if (device != good && device != good_pin && device != good_plug && device != removed) std::cout << "  " << device << std::endl;
+    assert((deviceManager.updated == std::vector<std::string>{good, good_pin, good_plug, removed}));
+    assert(!server.flags["updated_devices"]);
+}
+
 int main(int argc, char** argv) {
     const struct { const char* name; void (*run)(); } tests[] = {
 #define TEST(name) {#name, name}
@@ -498,6 +636,11 @@ int main(int argc, char** argv) {
         TEST(test_filters_are_kept),
         TEST(test_registration_reports_why_it_failed),
         TEST(test_unusable_registration_reply_is_an_endpoint_error),
+        TEST(test_bad_constants_are_left_alone),
+        TEST(test_numbers_may_be_text),
+        TEST(test_bad_setpoint_is_left_alone),
+        TEST(test_good_setpoints_are_applied),
+        TEST(test_bad_devices_are_skipped),
     };
     for (const auto& test : tests) {
         if (argc > 1 && !strstr(test.name, argv[1])) continue; // Run one test by part of its name

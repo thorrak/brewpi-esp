@@ -151,7 +151,7 @@ static const char* const DEVICE_ID = "5c1f6b0e-6d0f-4c8e-9a51-0f3a8a1f2b77";
 static const char* const API_KEY = "0d6f3f6e-2f3b-4d57-8b38-6c0c5d1f9a10";
 
 // The control constants in the order Fermentrack sends them.
-static const char* const CONSTANTS = R"({"tempSetMin":33.8,"tempSetMax":86.0,"pidMax":18.0,"Kp":7.0,"Ki":0.25,)"
+static const char* const CONSTANTS = R"({"tempSetMin":33.8,"tempSetMax":85.5,"pidMax":18.0,"Kp":7.0,"Ki":0.25,)"
     R"("Kd":-1.5,"iMaxErr":0.9,"idleRangeH":1.8,"idleRangeL":-1.8,"heatTargetH":0.54,"heatTargetL":-0.36,)"
     R"("coolTargetH":0.36,"coolTargetL":-0.54,"maxHeatTimeForEst":600,"maxCoolTimeForEst":1200,"beerFastFilt":3,)"
     R"("beerSlowFilt":4,"beerSlopeFilt":4,"fridgeFastFilt":1,"fridgeSlowFilt":4,"fridgeSlopeFilt":3,"lah":false,)"

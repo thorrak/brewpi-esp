@@ -10,6 +10,7 @@
 #include <esp_system.h>
 
 #include "rest_send.h"
+#include "json_checks.h"
 #include "http_server.h"
 #include "Version.h"
 #include "Config.h"
@@ -147,9 +148,31 @@ bool restHandler::default_cs() {
 }
 
 
+// SettingLoader uses a value as it comes, so null would become 0 or crash the controller
+static bool is_usable_setting(JsonPair kv) {
+    const JsonVariantConst value = kv.value();
+    const char *key = kv.key().c_str();
+
+    for (const char *text : { "mode", "tempFormat" })
+        if (strcmp(key, text) == 0) return value.is<const char *>();
+    for (const char *flag : { "lah", "hs" })
+        if (strcmp(key, flag) == 0) return value.is<bool>() || value.is<uint8_t>();
+    for (const char *seconds : { "maxHeatTimeForEst", "maxCoolTimeForEst" })
+        if (strcmp(key, seconds) == 0) return value.is<uint16_t>();
+    for (const char *filter : { "fridgeFastFilt", "fridgeSlowFilt", "fridgeSlopeFilt", "beerFastFilt", "beerSlowFilt", "beerSlopeFilt" })
+        if (strcmp(key, filter) == 0) return value.is<uint8_t>();
+    for (const char *temp : { "beerSet", "fridgeSet", "tempSetMin", "tempSetMax" })
+        if (strcmp(key, temp) == 0) return is_number(value, true);
+    return is_number(value, false);
+}
+
 void load_settings_from_doc(JsonObject &root) {
     // Process
     for (JsonPair kv : root) {
+        if (!is_usable_setting(kv)) {
+            Log.warning("Ignoring invalid value for %s\r\n", kv.key().c_str());
+            continue;
+        }
         SettingLoader::processSettingKeypair(kv);
     }
 }
@@ -292,9 +315,57 @@ bool restHandler::fetch_and_apply_config() {
 }
 
 
+// A field that cannot be read would become 0. For the function, that removes the device.
+static bool is_usable_device(JsonVariantConst device) {
+    for (const char *key : { DeviceDefinitionKeys::index, DeviceDefinitionKeys::chamber, DeviceDefinitionKeys::beer,
+                             DeviceDefinitionKeys::function, DeviceDefinitionKeys::hardware })
+        if (!device[key].is<uint8_t>())
+            return false;
+
+    if (device[DeviceDefinitionKeys::function].as<uint8_t>() == DEVICE_NONE)
+        return true;  // Removes the device, so the rest does not matter
+
+    const char *address = device[DeviceDefinitionKeys::address] | "";
+    const JsonVariantConst invert = device[DeviceDefinitionKeys::invert];
+    const JsonVariantConst calibration = device[DeviceDefinitionKeys::calibrateadjust];
+
+    switch (device[DeviceDefinitionKeys::hardware].as<uint8_t>()) {
+        case DEVICE_HARDWARE_PIN:
+            return device[DeviceDefinitionKeys::pin].is<uint8_t>() &&
+                   (invert.is<bool>() || invert.is<uint8_t>() || strlen(invert | "") > 0);
+        case DEVICE_HARDWARE_ONEWIRE_TEMP:
+            if (strlen(address) != 16 || strspn(address, "0123456789ABCDEFabcdef") != 16)
+                return false;
+            break;
+        case DEVICE_HARDWARE_BLUETOOTH_INKBIRD:
+        case DEVICE_HARDWARE_BLUETOOTH_TILT:
+            if (address[0] == '\0')
+                return false;
+            break;
+        case DEVICE_HARDWARE_TPLINK_SWITCH:
+            return address[0] != '\0' && device[DeviceDefinitionKeys::child_id].is<const char *>();
+        default:
+            return true;  // The device manager refuses hardware it does not know
+    }
+
+    // Temperature sensors. Fermentrack returns the calibration as it got it from here, padded with spaces.
+    if (calibration.is<const char *>()) {
+        const char *text = calibration.as<const char *>();
+        return is_decimal(text + strspn(text, " "), false);
+    }
+    return is_number(calibration, false);
+}
+
 void restHandler::load_devices_from_array(JsonArray &root) {
     // Process
     for (JsonVariant item : root) {
+        if (!is_usable_device(item)) {
+            // Index -1 is a device that was found but is not in use
+            if (item[DeviceDefinitionKeys::index] != -1)
+                Log.warning("Ignoring a device with an invalid field\r\n");
+            continue;
+        }
+
         Log.verboseln("Processing device");
         DeviceDefinition dev;
         JsonDocument kv;
