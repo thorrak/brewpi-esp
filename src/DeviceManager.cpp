@@ -73,6 +73,37 @@ ValueSensor<bool> defaultSensor(false);			// off
 ValueActuator defaultActuator;
 DisconnectedTempSensor defaultTempSensor;
 
+// What is installed for each function now. The saved devices can differ from this if a save failed.
+static DeviceConfig installedDevices[DEVICE_BEER_TEMP + 1];
+
+
+/**
+ * \brief Keeps the minimum off times working when an output is taken away.
+ *
+ * They are only checked when TempControl leaves IDLE. If it stayed in COOLING, it would switch a new cooler straight
+ * on. TempControl declares this class as a friend.
+ */
+class TempControlState {
+public:
+	static void outputRemoved(DeviceFunction function, bool active) {
+		const bool cooled = function == DEVICE_CHAMBER_COOL && (active || tempControl.stateIsCooling());
+		// The light may be on for other reasons, so for that only the state counts.
+		const bool heated = (function == DEVICE_CHAMBER_HEAT && active)
+			|| (function == (tempControl.cc.lightAsHeater ? DEVICE_CHAMBER_LIGHT : DEVICE_CHAMBER_HEAT) && tempControl.stateIsHeating());
+		if (!cooled && !heated)
+			return;
+
+		if (extendedSettings.glycol)
+			tempControl.resetGlycolControl();
+		if (cooled)
+			tempControl.lastCoolTime = ticks.seconds();
+		if (heated)
+			tempControl.lastHeatTime = ticks.seconds();
+		tempControl.state = IDLE;
+		tempControl.reset();	// A cycle that was cut short must not adjust the estimators
+	}
+};
+
 
 bool DeviceManager::initOneWireBuses() {
 #if !BREWPI_SIMULATE
@@ -256,6 +287,7 @@ void DeviceManager::uninstallDevice(DeviceConfig& config)
 	bool deviceFound = false;
 	if (ppv==nullptr)
 		return;
+	installedDevices[config.deviceFunction].setDefaults();
 
 	BasicTempSensor* s;
 	switch(dt) {
@@ -282,6 +314,7 @@ void DeviceManager::uninstallDevice(DeviceConfig& config)
 		case DEVICETYPE_SWITCH_ACTUATOR:
 			if (*ppv!=&defaultActuator) {
 //				DEBUG_ONLY(logInfoInt(INFO_UNINSTALL_ACTUATOR, config.deviceFunction));
+				TempControlState::outputRemoved(config.deviceFunction, ((Actuator*)*ppv)->isActive());
 				if(((Actuator*)*ppv)->isActive())
 					((Actuator*)*ppv)->setActive(false);
 				delete (Actuator*)*ppv;
@@ -349,6 +382,72 @@ void DeviceManager::installDevice(DeviceConfig& config)
 				logErrorInt(ERROR_OUT_OF_MEMORY_FOR_DEVICE, config.deviceFunction);
 #endif
 			break;
+	}
+	installedDevices[config.deviceFunction] = config;
+}
+
+
+/**
+ * \brief Check if two device definitions refer to the same hardware doing the same job
+ *
+ * Calibration is not compared, because it can change without removing the device.
+ */
+static bool isSameDevice(const DeviceConfig& a, const DeviceConfig& b)
+{
+	if (a.deviceFunction != b.deviceFunction || a.chamber != b.chamber || a.beer != b.beer || a.deviceHardware != b.deviceHardware)
+		return false;
+
+	switch (a.deviceHardware) {
+		case DEVICE_HARDWARE_PIN:
+			return a.hw.pinNr == b.hw.pinNr && a.hw.invert == b.hw.invert;
+		case DEVICE_HARDWARE_ONEWIRE_TEMP:
+			return a.hw.pinNr == b.hw.pinNr && memcmp(a.hw.address, b.hw.address, sizeof(a.hw.address)) == 0;
+#ifdef HAS_BLUETOOTH
+		case DEVICE_HARDWARE_BLUETOOTH_INKBIRD:
+		case DEVICE_HARDWARE_BLUETOOTH_TILT:
+			return a.hw.btAddress == b.hw.btAddress;
+#endif
+#ifdef EXTERN_SENSOR_ACTUATOR_SUPPORT
+		case DEVICE_HARDWARE_TPLINK_SWITCH:
+			return strcmp(a.hw.tplink_mac, b.hw.tplink_mac) == 0 && strcmp(a.hw.tplink_child_id, b.hw.tplink_child_id) == 0;
+#endif
+		default:
+			return false;
+	}
+}
+
+
+/**
+ * \brief Apply a new definition of a device that is already installed
+ *
+ * Removing and installing it again would switch a running compressor off and straight back on.
+ *
+ * @param config - The new definition
+ * @param original - The saved definition of the slot it goes in
+ * @param slot - The slot it goes in
+ */
+void DeviceManager::updateInstalledDevice(DeviceConfig& config, DeviceConfig& original, uint8_t slot)
+{
+	// remove the device associated with the previous function of this slot
+	if (original.deviceFunction != config.deviceFunction)
+		uninstallDevice(original);
+
+	if (deviceType(config.deviceFunction) == DEVICETYPE_TEMP_SENSOR
+		&& installedDevices[config.deviceFunction].hw.calibration != config.hw.calibration) {
+		BasicTempSensor* previous = &unwrapSensor(config.deviceFunction, *deviceTarget(config));
+		installDevice(config);
+		delete previous;
+	}
+
+	if (!isSameDevice(original, config) || original.hw.calibration != config.hw.calibration)
+		eepromManager.storeDevice(config, slot);
+
+	// A function belongs to one slot only
+	for (uint8_t other=0; other<Config::EepromFormat::MAX_DEVICES; other++) {
+		if (other != slot && eepromManager.fetchDevice(other).deviceFunction == config.deviceFunction) {
+			DeviceConfig empty;
+			eepromManager.storeDevice(empty, other);
+		}
 	}
 }
 
@@ -546,12 +645,16 @@ DeviceConfig DeviceManager::updateDeviceDefinition(DeviceDefinition dev)
 
 	bool valid = isDeviceValid(target, original, dev.id);
 	if (valid) {
-		// remove the device associated with the previous function
-		uninstallDevice(original);
-		// also remove any existing device for the new function, since install overwrites any existing definition.
-		uninstallDevice(target);
-		installDevice(target);
-		eepromManager.storeDevice(target, dev.id);
+		if (deviceTarget(target) != nullptr && isSameDevice(installedDevices[target.deviceFunction], target)) {
+			updateInstalledDevice(target, original, dev.id);
+		} else {
+			// remove the device associated with the previous function
+			uninstallDevice(original);
+			// also remove any existing device for the new function, since install overwrites any existing definition.
+			uninstallDevice(target);
+			installDevice(target);
+			eepromManager.storeDevice(target, dev.id);
+		}
 
 #ifdef HAS_BLUETOOTH
 		if(dev.deviceFunction == DEVICE_BEER_TEMP) {

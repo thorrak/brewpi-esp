@@ -55,7 +55,7 @@ def main():
                 "-include", str(build / "host.h"), "-I", str(build), "-isystem", str(json_headers),
                 *[str(build / (name + ".cpp")) for name in SOURCES + ["test"]], "-o", str(executable),
             ], check=True)
-            subprocess.run([str(executable)], cwd=files, check=True)
+            subprocess.run([str(executable)], cwd=files, check=True, env={**os.environ, "ASAN_OPTIONS": "detect_leaks=0"})
     print("Device manager regressions passed.")
 
 

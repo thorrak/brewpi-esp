@@ -345,6 +345,8 @@ private:
 
   	static void readJsonIntoDeviceDisplay(DeviceDisplay&);
 
+	static void updateInstalledDevice(DeviceConfig& config, DeviceConfig& original, uint8_t slot);
+
 	static void* createDevice(DeviceConfig& config, DeviceType dc);
 	static void* createOneWireGPIO(DeviceConfig& config, DeviceType dt);
 
