@@ -41,6 +41,7 @@
 #include "RuntimeHealth.h"
 #include <atomic>
 #include <esp_system.h>
+#include <esp_task_wdt.h>
 #include <esp_heap_caps.h>
 
 #include <nvs_flash.h>
@@ -373,8 +374,34 @@ void loop() {
 #endif
 }
 
+// Longest time between two passes of the control loop before the board restarts.
+// A pass with nothing hung can take about 85 seconds: 51 for an upstream request
+// in which DNS and every 6 second phase only just succeed, and the rest for LCD
+// re-initialisation, saving a full device list and resetting the settings.
+static constexpr uint32_t CONTROL_LOOP_TIMEOUT_MS = 120000;
+
+/**
+ * \brief Have the task watchdog restart the board if the calling task hangs
+ *
+ * A hung control loop leaves its relays as they were. Restarting turns them off.
+ */
+static bool watchControlLoop() {
+    // The watchdog has a single timeout and panic setting for all its tasks. By
+    // default it watches the idle tasks and only prints a warning. Stop watching
+    // those, or a core that is busy for too long would restart the board as well.
+    esp_task_wdt_config_t config = {};
+    config.timeout_ms = CONTROL_LOOP_TIMEOUT_MS;
+    config.idle_core_mask = 0;
+    config.trigger_panic = true;
+    return esp_task_wdt_reconfigure(&config) == ESP_OK && esp_task_wdt_add(nullptr) == ESP_OK;
+}
+
 static void runControlLoop(void*) {
+    bool watched = false;
     for (;;) {
+        // Subscribing starts the timeout, and is retried if there was no memory for it.
+        if (watched) esp_task_wdt_reset();
+        else watched = watchControlLoop();
         loop();
         vTaskDelay(pdMS_TO_TICKS(10));
     }

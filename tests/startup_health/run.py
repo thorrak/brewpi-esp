@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inject task/bus allocation failures into the production startup and scanner.
+"""Inject task/bus failures and control-loop hangs into the production startup.
 
 Only platform includes and ESP/RTOS boundaries are replaced. The real startup
 branch, loop runner, scanner worker, retries and health serializer execute here.
@@ -48,7 +48,8 @@ def main():
         without_includes((ROOT / "src/OneWireScanner.cpp").read_text()),
         without_includes((ROOT / "src/RuntimeHealth.h").read_text()), health_source,
         function(main_source, "void loop()"),
-        function(main_source, "static void runControlLoop(void*)"),
+        main_source[main_source.index("static constexpr uint32_t CONTROL_LOOP_TIMEOUT_MS"):
+                    main_source.index('extern "C" void app_main(void)')],
         function(main_source, 'extern "C" void app_main(void)'),
         function(http_source, "namespace {"),
         function(http_source, "void health(JsonDocument &doc)"),
@@ -62,10 +63,12 @@ def main():
         subprocess.run([os.environ.get("CXX", "c++"), "-std=c++17", "-Wall", "-Wextra", "-Werror",
                         "-I" + str(headers), str(cpp), "-o", str(binary)], check=True)
         for scenario in ("loop_normal", "loop_fallback", "loop_normal_single_core",
-                         "loop_fallback_single_core", "mutex_failure", "bus_failure", "worker_failure",
+                         "loop_fallback_single_core", "watchdog_slow", "watchdog_slow_fallback",
+                         "watchdog_hung", "watchdog_hung_fallback", "watchdog_retry",
+                         "mutex_failure", "bus_failure", "worker_failure",
                          "live_worker", "health_read_only"):
             subprocess.run([str(binary), scenario], check=True)
-    print("Startup allocation, scanner retry and read-only health regressions passed.")
+    print("Startup allocation, control-loop watchdog, scanner retry and read-only health regressions passed.")
 
 
 if __name__ == "__main__":
