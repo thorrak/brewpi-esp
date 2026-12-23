@@ -120,6 +120,14 @@ with tempfile.TemporaryDirectory(prefix='water-test-backend-') as temp:
             arguments.recovery_fixture_dir.mkdir(parents=True, exist_ok=True)
             name = 'recovered-controller-observation.json'
             (arguments.recovery_fixture_dir / name).write_bytes((reboot / name).read_bytes())
+    # A saved resume must survive every restart, including one saved after the damage.
+    for damage in ['journal_lost', 'journal_changed', 'finish', 'boot']:
+        for before, states in [('resumed', ['released', 'released']), ('held', ['held', 'released']),
+                               ('other_resume', ['held', 'released'])]:
+            reboot = build / f'damaged_{damage}_{before}'
+            subprocess.run([str(binary), f'{reboot.name}_before_reboot', str(reboot)], check=True)
+            for state in states:
+                subprocess.run([str(binary), f'damaged_{state}_after_reboot', str(reboot)], check=True)
     reboot = build / 'double_reboot'
     for scenario in ['active_before_reboot', 'recover_only_after_reboot', 'recovered_active_after_reboot']:
         subprocess.run([str(binary), scenario, str(reboot)], check=True)

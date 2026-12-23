@@ -270,6 +270,9 @@ resumed test's files are being removed, the next start releases normal control,
 finishes the removal and allows a new test. A new test cannot overwrite pending
 data. Damaged metadata or a changed completed recording blocks replacement and
 holds outputs OFF, with a visible error; its files remain available for recovery.
+If the manifest is intact, resume is still available, and a resume saved for that
+test keeps normal control released on later restarts. An unreadable manifest
+cannot be matched to a resume, so outputs stay OFF.
 
 If startup was interrupted before a manifest was committed and the journal is
 provably empty, no measurements or test pump commands occurred. The setup form

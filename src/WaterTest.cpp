@@ -1412,13 +1412,17 @@ void recoverDataset() {
              "You can start a new test; outputs remain off.";
     return; // Keep all files until the user explicitly starts another test.
   }
-  auto blocked = [](const char *message) {
+  // Damaged files stay protected from a new test. A resume already saved for
+  // this manifest still stands, so a restart must not take control away again.
+  bool wasResumed = false;
+  auto blocked = [&wasResumed](const char *message) {
     recoveryBlocked = true;
-    owned = true;
+    owned = !wasResumed;
     forceOff();
     uploadState = "error";
     uploadError = message;
-    reason = "Saved recording needs recovery; outputs are held off.";
+    reason = wasResumed ? "Saved recording needs recovery; normal control remains resumed."
+                        : "Saved recording needs recovery; outputs are held off.";
   };
   if (!loadDocument(manifestPath, manifest) || !manifest["test_id"].is<const char *>() ||
       manifest["device_guid"] != guid || !manifest["acquisition"]["recording_boot_id"].is<const char *>()) {
@@ -1426,12 +1430,6 @@ void recoverDataset() {
     blocked("Saved test metadata is damaged. Its files have been retained for recovery.");
     return;
   }
-  const std::string boot = manifest["acquisition"]["recording_boot_id"].as<std::string>();
-  if (boot.size() != 36) {
-    blocked("Saved recording boot identifier is invalid; its files have been retained.");
-    return;
-  }
-  memcpy(recordingBoot, boot.c_str(), sizeof(recordingBoot));
   const char *mode = manifest["prior_control"]["mode"] | "o";
   savedControl.mode = mode[0];
   savedControl.beerSetting = manifest["prior_control"]["beer_setting_raw"] | 0;
@@ -1439,8 +1437,14 @@ void recoverDataset() {
   savedControl.heatEstimator = manifest["prior_control"]["heat_estimator_raw"] | 0;
   savedControl.coolEstimator = manifest["prior_control"]["cool_estimator_raw"] | 0;
   JsonDocument resumed, receipt;
-  const bool wasResumed =
+  wasResumed =
       loadDocument(resumedPath, resumed) && resumed["test_id"] == manifest["test_id"] && resumed["resumed"] == true;
+  const std::string boot = manifest["acquisition"]["recording_boot_id"].as<std::string>();
+  if (boot.size() != 36) {
+    blocked("Saved recording boot identifier is invalid; its files have been retained.");
+    return;
+  }
+  memcpy(recordingBoot, boot.c_str(), sizeof(recordingBoot));
   const bool submitted =
       loadDocument(receiptPath, receipt) && receipt["test_id"] == manifest["test_id"] && receipt["submitted"] == true;
   owned = !wasResumed;

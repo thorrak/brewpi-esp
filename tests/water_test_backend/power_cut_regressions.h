@@ -70,6 +70,72 @@ void verifyReleasedAndRestart() {
   assert(state["control_owned"] == false && state["can_start"] == true);
   start(); // Also requires every leftover to be gone.
 }
+// Damage a finished recording whose manifest still loads, with or without a
+// resume saved before the restart.
+void damageRecording(const std::string &scenario) {
+  start();
+  finishEligibleStopped();
+  if (scenario.find("_held_") == std::string::npos) {
+    JsonDocument release;
+    std::string error;
+    assert(WaterTest::requestResume(release, error));
+    WaterTest::tick();
+    assert(!WaterTest::controlOwned());
+  }
+  if (scenario.find("_journal_lost_") != std::string::npos)
+    assert(fs_remove(WaterTest::journalPath));
+  else if (scenario.find("_journal_changed_") != std::string::npos)
+    writeFile(WaterTest::journalPath, "changed after completion");
+  else if (scenario.find("_finish_") != std::string::npos)
+    writeFile(WaterTest::finishPath, "invalid");
+  else if (scenario.find("_boot_") != std::string::npos) {
+    WaterTest::manifest["acquisition"]["recording_boot_id"] = "short";
+    assert(WaterTest::saveDocument(WaterTest::manifestPath, WaterTest::manifest));
+  } else
+    assert(false);
+  if (scenario.find("_other_resume_") != std::string::npos) {
+    JsonDocument resumed;
+    resumed["test_id"] = "00000000-0000-4000-8000-000000000000";
+    resumed["resumed"] = true;
+    assert(WaterTest::saveDocument(WaterTest::resumedPath, resumed));
+  }
+}
+void verifyDamagedRecordingProtected() {
+  const auto files = storedFiles();
+  assert(WaterTest::recoveryBlocked && !WaterTest::active() && !WaterTest::startupHold);
+  fresh(Native::clock / 1e6 + 1);
+  auto request = survey();
+  std::string error;
+  assert(!WaterTest::requestStart(request, error));
+  JsonDocument state;
+  WaterTest::status(state);
+  assert(state["can_start"] == false && state["upload_status"] == "error");
+  assert(!state["upload_error"].as<std::string>().empty());
+  WaterTest::startBackgroundServices();
+  WaterTest::tick();
+  assert(Native::taskCreates == 0 && Native::payloads.empty() && storedFiles() == files);
+}
+void verifyDamagedReleased() {
+  assert(!WaterTest::controlOwned());
+  assert(WaterTest::reason.find("held off") == std::string::npos);
+  tempControl.cooler->setActive(true);
+  verifyDamagedRecordingProtected();
+  assert(WaterTest::physicalPump() && tempControl.cs.mode == 'b' && Native::resumes == 0);
+}
+void verifyDamagedHeld() {
+  assert(WaterTest::controlOwned());
+  tempControl.cooler->setActive(true);
+  tempControl.cs.beerSetting = 1;
+  verifyDamagedRecordingProtected();
+  assert(!WaterTest::physicalPump() && tempControl.cs.mode == 'o');
+  JsonDocument release;
+  std::string error;
+  assert(WaterTest::requestResume(release, error));
+  WaterTest::tick();
+  assert(!WaterTest::controlOwned() && Native::resumes == 1);
+  assert(tempControl.cs.mode == 'b' && tempControl.cs.beerSetting == 10000);
+  verifyDamagedRecordingProtected();
+}
 bool powerCutRegression(const std::string &scenario) {
   if (scenario == "cleanup_cut_after_reboot")
     verifyReleasedAndRestart();
@@ -77,6 +143,12 @@ bool powerCutRegression(const std::string &scenario) {
     cutPowerDuringCleanup(requestedCut(scenario));
   else if (scenario.rfind("old_cleanup_", 0) == 0)
     interruptOldCleanup(scenario);
+  else if (scenario == "damaged_released_after_reboot")
+    verifyDamagedReleased();
+  else if (scenario == "damaged_held_after_reboot")
+    verifyDamagedHeld();
+  else if (scenario.rfind("damaged_", 0) == 0)
+    damageRecording(scenario);
   else
     return false;
   return true;
