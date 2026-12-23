@@ -5,10 +5,11 @@
 
 #include "Inkbird.h"
 #include "Tilt.h"
+#include <atomic>
 #include <list>
 
 #define BLE_SCAN_TIME 10*1000        // Milliseconds to scan (0=continuous scanning)
-#define SCAN_FAIL_THRESHHOLD    (2*60*1000*1000)  // If we don't detect anything in 2 minutes, then the scanner failed. 
+#define SCAN_FAIL_THRESHHOLD    (2*60*1000*1000)  // If we've detected devices this boot, but then nothing for 2 minutes, the scanner failed.
 
 class btScanner
 {
@@ -31,7 +32,8 @@ public:
 
     bool shouldRun;
 
-    uint64_t last_detected_device_at;
+    // 0 until the first advertisement of this boot. Atomic because the NimBLE task writes it and the main loop reads it.
+    std::atomic<uint64_t> last_detected_device_at;
 
 
 private:
