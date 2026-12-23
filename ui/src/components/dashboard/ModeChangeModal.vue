@@ -78,9 +78,9 @@
 
                     <!-- Set Point -->
                     <div class="relative border border-gray-300 rounded-md px-3 py-2 my-3 shadow-sm focus-within:ring-1 focus-within:ring-indigo-600 focus-within:border-indigo-600"
-                         v-if="new_mode === 'b' || new_mode === 'f'">
+                         v-if="takesSetPoint(new_mode)">
                       <label for="set_point_ele" class="absolute -top-2 left-2 -mt-px inline-block px-1 bg-white text-xs font-medium text-gray-900">{{ $t("dashboard.mode_change.set_point_header") }}</label>
-                      <input type="text" ref="set_point_ele" v-model="set_point" id="set_point_ele" class="border-0 p-0 text-gray-900 placeholder-gray-500 focus:ring-0 sm:text-sm flex-1" placeholder="62.0" />
+                      <input type="text" ref="set_point_ele" v-model="set_points[new_mode]" id="set_point_ele" class="border-0 p-0 text-gray-900 placeholder-gray-500 focus:ring-0 sm:text-sm flex-1" />
                       <span class="flex-none w-auto min-w-max max-w-max">&deg; {{ temp_format }}</span>
                     </div>
 
@@ -88,7 +88,6 @@
                 </div>
 
                 <div v-if="form_error_message" class="mt-3">
-                  <!-- TODO - Make sure the below gets translated -->
                   <FormErrorMsg :form_error_message="form_error_message" />
                 </div>
 
@@ -201,27 +200,37 @@ const saving = ref(false);
 const TempControlStore = useTempControlStore();  // Updated in App.vue
 let new_mode =  ref('o');
 let old_mode = ref('o');
-let set_point = ref(0.0);
+let set_points = ref({ b: '', f: '' });  // One entry per mode, so neither can be sent as the other
 let temp_format = ref("");
 let form_error_message = ref("");
 let update_error_message = ref("");
 
 
+function takesSetPoint(mode) {
+  return mode === 'b' || mode === 'f';
+}
+
+// Returns the message to show for a set point that must not be sent, or "" if it is fine. A minimum and maximum
+// would be checked here, against the units in temp_format.
+function setPointProblem(entered) {
+  if (entered === '' || !Number.isFinite(Number(entered))) return i18n.global.t('dashboard.mode_change.set_point_invalid');
+  return "";
+}
+
 // submit the form to our backend api
 async function submitForm() {
   if (saving.value) return;
-  let setpoint_sendable = 0.0;
+  let setpoint_sendable;  // Left out of the request for modes that do not take one
 
   // Validate the information in the form
   form_error_message.value = "";
   update_error_message.value = "";
 
-  if (new_mode.value === 'b' || new_mode.value === 'p' || new_mode.value === 'f') {
-    setpoint_sendable = parseFloat(set_point.value);
-    if(isNaN(setpoint_sendable)) {
-      form_error_message.value = `Setpoint must be a number`;
-      return;
-    }
+  if (takesSetPoint(new_mode.value)) {
+    const entered = String(set_points.value[new_mode.value]).trim();
+    form_error_message.value = setPointProblem(entered);
+    if (form_error_message.value) return;
+    setpoint_sendable = Number(entered);
   }
 
   saving.value = true;
@@ -249,10 +258,13 @@ function popModal() {
   // device.value = StructuredClone(this.$props.sensor);
   new_mode.value = TempControlStore.controlMode;
   old_mode.value = TempControlStore.controlMode;
+  // Only offer a set point that is in use now. The controller reports 0 for one that is not set. These come from cs
+  // because tempInfo leaves them out while the probe is disconnected.
+  set_points.value = { b: '', f: '' };
   if (TempControlStore.controlMode === 'f')
-    set_point.value = TempControlStore.tempInfo.FridgeSet;
-  else if (TempControlStore.controlMode === 'b')
-    set_point.value = TempControlStore.tempInfo.BeerSet;
+    set_points.value.f = TempControlStore.cs.fridgeSet ?? '';
+  else if (TempControlStore.controlMode === 'b' || TempControlStore.controlMode === 'p')
+    set_points.value.b = TempControlStore.cs.beerSet ?? '';
   temp_format.value = TempControlStore.tempFormat;
   form_error_message.value = "";
   update_error_message.value = "";

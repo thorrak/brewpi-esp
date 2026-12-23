@@ -127,4 +127,92 @@ describe('changing the control mode from the dashboard', () => {
         await settle();
         expect(form()).toBeUndefined();
     });
+
+    it.each(['b', 'f'])('does not offer or send a leftover temperature when going from Off to mode %s', async (chosen) => {
+        controllerIn('o');
+        await openForm();
+        await choose(mode(), chosen);
+        expect(setPoint().value).toBe('');
+        await submit(form());
+        expect(sent()).toEqual([]);
+        expect(textOf(form())).toContain(message('set_point_invalid'));
+    });
+
+    it.each(['', '  ', 'abc', '20,5', '20abc', 'NaN', 'Infinity'])('blocks the entry "%s" with a message', async (entry) => {
+        controllerIn('b', { beerSet: 20 });
+        await openForm();
+        await type(setPoint(), entry);
+        await submit(form());
+        expect(sent()).toEqual([]);
+        expect(setPoint().value).toBe(entry);
+        expect(textOf(form())).toContain(message('set_point_invalid'));
+
+        await type(setPoint(), '19');
+        await submit(form());
+        expect(sent()).toEqual([['/api/mode/', { newMode: 'b', setPoint: 19 }]]);
+    });
+
+    it.each([['0', 0], ['-1.5', -1.5], [' 19.5 ', 19.5]])('sends the entry "%s" as a number', async (entry, value) => {
+        controllerIn('o');
+        await openForm();
+        await choose(mode(), 'b');
+        await type(setPoint(), entry);
+        await submit(form());
+        expect(sent()).toEqual([['/api/mode/', { newMode: 'b', setPoint: value }]]);
+    });
+
+    it.each([
+        ['resubmitting Beer Profile', 'p', 'p'],
+        ['turning control off', 'b', 'o'],
+        ['resubmitting Off', 'o', 'o'],
+    ])('sends no temperature when %s', async (_, from, to) => {
+        controllerIn(from, { beerSet: 20 });
+        await openForm();
+        await choose(mode(), to);
+        await submit(form());
+        expect(sent()).toEqual([['/api/mode/', { newMode: to }]]);
+    });
+
+    it.each([
+        // While holding a beer temperature, the fridge set point is only what the controller last calculated.
+        ['b', 'f', { beerSet: 20, fridgeSet: 4.5 }, '20'],
+        ['f', 'b', { fridgeSet: 4.5 }, '4.5'],
+    ])('keeps the temperatures for modes %s and %s apart', async (from, to, setPoints, current) => {
+        controllerIn(from, setPoints);
+        await openForm();
+        expect(String(setPoint().value)).toBe(current);
+        await choose(mode(), to);
+        expect(setPoint().value).toBe('');
+        await type(setPoint(), '12');
+        await choose(mode(), from);
+        expect(String(setPoint().value)).toBe(current);
+        await choose(mode(), to);
+        expect(setPoint().value).toBe('12');
+        await submit(form());
+        expect(sent()).toEqual([['/api/mode/', { newMode: to, setPoint: 12 }]]);
+    });
+
+    it('offers the profile temperature when leaving Beer Profile for Beer Constant', async () => {
+        controllerIn('p', { beerSet: 18.3 });
+        await openForm();
+        await choose(mode(), 'b');
+        expect(setPoint().value).toBe(18.3);
+        await submit(form());
+        expect(sent()).toEqual([['/api/mode/', { newMode: 'b', setPoint: 18.3 }]]);
+    });
+
+    it('still offers the current temperature while its probe is disconnected', async () => {
+        controllerIn('b', { beerSet: 20, connected: false });
+        await openForm();
+        expect(setPoint().value).toBe(20);
+    });
+
+    it('starts from the current temperature again after a cancelled edit', async () => {
+        controllerIn('b', { beerSet: 20 });
+        await openForm();
+        await type(setPoint(), '12');
+        await click(findAll(form(), 'button').find(button => button.props.type === 'button'));
+        await click(findAll(root, 'a')[0]);
+        expect(setPoint().value).toBe(20);
+    });
 });

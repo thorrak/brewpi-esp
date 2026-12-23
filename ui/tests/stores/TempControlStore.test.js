@@ -168,6 +168,13 @@ describe('TempControlStore', () => {
             expect(store.controlMode).toBe('b');
         });
 
+        it('leaves the set point out of a change that has none', async () => {
+            mockPut.mockResolvedValue({ status: 'ok' });
+            await store.setMode('o');
+            await store.setMode('b', 0);
+            expect(mockPut.mock.calls.map(([body]) => Object.keys(body))).toEqual([['newMode'], ['newMode', 'setPoint']]);
+        });
+
         it('passes on the reason for a refusal until the next change', async () => {
             mockPut.mockRejectedValueOnce(Object.assign(new Error('Conflict'), { body: { status: false, error: 'Test running.' } }));
             await store.setMode('o');

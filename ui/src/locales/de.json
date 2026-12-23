@@ -119,6 +119,7 @@
       "change_mode_header": "Ändern des Steuerungsmodus",
       "beer_profile_switch_warning": "Der Controller befindet sich derzeit im Bierprofilmodus, was bedeutet, dass er andernorts verwaltet wird. Modusänderungen hier können das Bierprofil unterbrechen oder beim nächsten Synchronisieren zurück in den Bierprofilmodus überschrieben werden.",
       "set_point_header": "Sollwert",
+      "set_point_invalid": "Geben Sie den Sollwert als Zahl mit Dezimalpunkt ein, zum Beispiel 20.5.",
       "set_mode": "Modus festlegen",
       "update_failed": "Aktualisierung fehlgeschlagen",
       "update_failed_msg": "Kann keine Verbindung zum Controller herstellen oder das Update wurde abgelehnt. Bitte überprüfen Sie die bereitgestellten Informationen und versuchen Sie das Update erneut.",

@@ -68,10 +68,9 @@ export const useTempControlStore = defineStore("TempControlStore", () => {
         setModeErrorReason.value = "";
         try {
             const remote_api = mande("/api/mode/", genCSRFOptions());
-            const response = await remote_api.put({
-                newMode: new_mode,  // Char (String)
-                setPoint: new_setpoint,  // Double
-            });
+            const change = { newMode: new_mode };  // Char (String)
+            if (new_setpoint !== undefined) change.setPoint = new_setpoint;  // Double
+            const response = await remote_api.put(change);
             if (response && response.status === 'ok') {
                 setModeError.value = false;
             } else {

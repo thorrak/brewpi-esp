@@ -119,6 +119,7 @@
       "change_mode_header": "Wijzig besturingsmodus",
       "beer_profile_switch_warning": "De controller staat momenteel in de bierprofielmodus, wat betekent dat hij elders wordt beheerd. Wijzigingen van de modus hier kunnen het bierprofiel onderbreken of bij de volgende synchronisatie weer teruggezet worden naar de bierprofielmodus.",
       "set_point_header": "Instelpunt",
+      "set_point_invalid": "Voer het instelpunt in als een getal met een decimale punt, bijvoorbeeld 20.5.",
       "set_mode": "Stel modus in",
       "update_failed": "Bijwerken mislukt",
       "update_failed_msg": "Kan geen verbinding maken met de controller of de update werd afgewezen. Controleer de verstrekte informatie en probeer de update opnieuw.",
