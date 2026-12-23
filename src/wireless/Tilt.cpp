@@ -47,6 +47,12 @@ bool tilt::isConnected()
     return esp_timer_get_time() <= (m_lastUpdate + TILT_CONNECTED_TIMEOUT) && hasData;
 }
 
+// Gravity changes slowly, so it is worth reporting for longer than the temperature, which is used for control
+bool tilt::hasRecentGravity()
+{
+    return esp_timer_get_time() <= (m_lastUpdate + TILT_GRAVITY_TIMEOUT) && hasData;
+}
+
 TiltColor tilt::uuid_to_color_no(std::string uuid)
 {
 

@@ -496,7 +496,7 @@ void LcdDisplay::printGravity(){
     tft->setCursor(GRAVITY_START_X, GRAVITY_HEADER_START_Y);
 
     tilt* grav_sensor = bt_scanner.get_tilt(extendedSettings.tiltGravSensor);
-    if(grav_sensor != nullptr) {
+    if(grav_sensor != nullptr && grav_sensor->hasRecentGravity()) {
         tft->print("Gravity");
 
         // Print the Gravity

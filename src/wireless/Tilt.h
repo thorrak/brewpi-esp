@@ -54,6 +54,7 @@ namespace TiltColorNames {
 
 
 #define TILT_CONNECTED_TIMEOUT       (90 * 1000 * 1000)     // Time before the sensor is considered "disconnected" (in microseconds)
+#define TILT_GRAVITY_TIMEOUT         (5 * 60 * 1000 * 1000) // Time before the last gravity is no longer reported (in microseconds)
 
 class tilt
 {
@@ -80,6 +81,7 @@ public:
     uint16_t getGravity();
     long_temperature getTempFixedPoint();
     bool isConnected();
+    bool hasRecentGravity();
     static TiltColor uuid_to_color_no(std::string uuid);
 
     NimBLEAddress deviceAddress;

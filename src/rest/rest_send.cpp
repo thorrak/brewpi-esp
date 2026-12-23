@@ -500,7 +500,7 @@ bool restHandler::send_status() {
 
 #ifdef HAS_BLUETOOTH
         tilt* grav_sensor = bt_scanner.get_tilt(extendedSettings.tiltGravSensor);
-        if(grav_sensor != nullptr) {
+        if(grav_sensor != nullptr && grav_sensor->hasRecentGravity()) {
             doc["gravity_raw"] = grav_sensor->getGravity();
         }
 #endif
