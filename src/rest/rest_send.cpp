@@ -446,6 +446,12 @@ bool restHandler::register_device() {
             upstreamSettings.username[0] = '\0';  // Clear the username since we now have the apiKey
             pendingDeviceName[0] = '\0';  // Clear the pending device name
 
+            // Whatever is still waiting was for the previous registration, which can be on another server
+            messages = restMessages();
+            pending_acks = restMessages();
+            messages_pending_on_server = false;
+            needs_config_fetch = false;
+
             // Store the updated settings
             upstreamSettings.storeToFilesystem(); 
 

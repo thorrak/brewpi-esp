@@ -476,6 +476,27 @@ static void test_filters_are_kept() {
     assert(tempControl.cc.beerFastFilter == 5 && tempControl.cc.fridgeSlopeFilter == 2);
 }
 
+// What one server asked for is not carried out for the next one.
+static void test_messages_end_with_the_registration() {
+    for (const char* flag : {"reset_eeprom", "restart_device", "refresh_config"}) {
+        Fermentrack old_server, new_server;
+        boot(old_server);
+        old_server.flags[flag] = true;
+        old_server.patch_status = 500;
+        run_for(60);
+        assert(count("PATCH", "/messages/") >= 1);
+        // As the settings page does it
+        upstreamSettings.deviceID[0] = upstreamSettings.apiKey[0] = '\0';
+        strcpy(upstreamSettings.username, "brewer");
+        rest_handler.force_register_attempt = true;
+        respond = [&](const Request& request) { return new_server(request); };
+        requests.clear();
+        run_for(120);
+        assert(count("PUT", "/register/") == 1 && upstreamSettings.isRegistered());
+        assert(count("PATCH", "/messages/") == 0 && factory_resets == 0);
+    }
+}
+
 // --- Registration ---------------------------------------------------------------
 
 static UpstreamSettings::upstreamRegErrorT register_with(const std::function<void(Reply&)>& answer) {
@@ -702,6 +723,7 @@ int main(int argc, char** argv) {
         TEST(test_default_resets_run_once),
         TEST(test_default_resets_are_saved),
         TEST(test_filters_are_kept),
+        TEST(test_messages_end_with_the_registration),
         TEST(test_registration_reports_why_it_failed),
         TEST(test_unusable_registration_reply_is_an_endpoint_error),
         TEST(test_bad_constants_are_left_alone),
