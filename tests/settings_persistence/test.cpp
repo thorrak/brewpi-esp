@@ -18,8 +18,10 @@
 PiLink piLink;
 Display display;
 MinTimes minTimes;
+// Minimum times are covered by cooling_selector_settings.
 MinTimes::MinTimes() {}
 void MinTimes::setDefaults() {}
+void MinTimes::storeToFilesystem() {}
 void getGuid(char* out) { out[0] = '\0'; }
 
 namespace SettingsIO {

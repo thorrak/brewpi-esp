@@ -489,7 +489,8 @@ void ExtendedSettings::processSettingKeypair(JsonPair kv) {
  * \param setting - The new setting
  */
 void ExtendedSettings::setGlycol(bool setting) {
-    if (glycol != setting) {
+    const bool changed = glycol != setting;
+    if (changed) {
         // Controller type is changing - force mode to 'off'
         // This is done via TempControl to ensure proper state management
         extern TempControl tempControl;
@@ -498,6 +499,7 @@ void ExtendedSettings::setGlycol(bool setting) {
     glycol = setting;
     minTimes.setDefaults();
     storeToFilesystem();
+    if (changed) minTimes.storeToFilesystem();
 }
 
 bool ExtendedSettings::setGlycolCoolingAlgorithm(GlycolCooling::Algorithm setting) {

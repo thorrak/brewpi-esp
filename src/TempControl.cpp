@@ -902,14 +902,21 @@ void MinTimes::storeToFilesystem() {
 }
 
 void MinTimes::loadFromFilesystem() {
-    // We start by setting the defaults, as we use them as the alternative to loaded values if the keys don't exist
-    setDefaults();
-
     JsonDocument json_doc;
     json_doc = readJsonFromFile(MinTimes::filename);
 
-	// Load the settings "default" choice from the JSON doc
-	if(json_doc[MinTimesKeys::SETTINGS_CHOICE].is<MinTimesSettingsChoice>()) settings_choice = json_doc[MinTimesKeys::SETTINGS_CHOICE];
+    // Start from the normal set for the current controller type. A custom set falls back to it for any missing times.
+    settings_choice = MIN_TIMES_DEFAULT;
+    setDefaults();
+
+    const JsonVariantConst choice = json_doc[MinTimesKeys::SETTINGS_CHOICE];
+    if(choice.is<uint8_t>() && choice.as<uint8_t>() <= MIN_TIMES_CUSTOM) settings_choice = (MinTimesSettingsChoice) choice.as<uint8_t>();
+
+    if(settings_choice != MIN_TIMES_CUSTOM) {
+        // Ignore the times in the file. They may have been saved for the other controller type, and glycol times would short cycle a compressor.
+        setDefaults();
+        return;
+    }
 
     // Load the constants from the JSON Doc
     if(json_doc[MinTimesKeys::MIN_COOL_OFF_TIME].is<uint16_t>()) MIN_COOL_OFF_TIME = json_doc[MinTimesKeys::MIN_COOL_OFF_TIME];
