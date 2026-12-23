@@ -9,7 +9,6 @@
 #include <esp_timer.h>
 
 #include "rest_send.h"
-#include "json_checks.h"
 #include "http_server.h"
 #include "Version.h"
 #include "Config.h"
@@ -545,8 +544,8 @@ bool restHandler::send_status() {
             }
         }
 
-        // Fermentrack sends the text "None" if a profile has no setpoint
-        if(doc["updated_setpoint"].is<const char *>() && is_number(doc["updated_setpoint"], true)) {
+        // Fermentrack sends the text "None" if a profile has no setpoint, which SettingLoader ignores
+        if(doc["updated_setpoint"].is<const char *>()) {
             const temperature oldFridgeSetting = tempControl.cs.fridgeSetting;
             const temperature oldBeerSetting = tempControl.cs.beerSetting;
 

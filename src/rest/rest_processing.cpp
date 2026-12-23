@@ -148,31 +148,9 @@ bool restHandler::default_cs() {
 }
 
 
-// SettingLoader uses a value as it comes, so null would become 0 or crash the controller
-static bool is_usable_setting(JsonPair kv) {
-    const JsonVariantConst value = kv.value();
-    const char *key = kv.key().c_str();
-
-    for (const char *text : { "mode", "tempFormat" })
-        if (strcmp(key, text) == 0) return value.is<const char *>();
-    for (const char *flag : { "lah", "hs" })
-        if (strcmp(key, flag) == 0) return value.is<bool>() || value.is<uint8_t>();
-    for (const char *seconds : { "maxHeatTimeForEst", "maxCoolTimeForEst" })
-        if (strcmp(key, seconds) == 0) return value.is<uint16_t>();
-    for (const char *filter : { "fridgeFastFilt", "fridgeSlowFilt", "fridgeSlopeFilt", "beerFastFilt", "beerSlowFilt", "beerSlopeFilt" })
-        if (strcmp(key, filter) == 0) return value.is<uint8_t>();
-    for (const char *temp : { "beerSet", "fridgeSet", "tempSetMin", "tempSetMax" })
-        if (strcmp(key, temp) == 0) return is_number(value, true);
-    return is_number(value, false);
-}
-
 void load_settings_from_doc(JsonObject &root) {
     // Process
     for (JsonPair kv : root) {
-        if (!is_usable_setting(kv)) {
-            Log.warning("Ignoring invalid value for %s\r\n", kv.key().c_str());
-            continue;
-        }
         SettingLoader::processSettingKeypair(kv);
     }
 }
@@ -351,9 +329,9 @@ static bool is_usable_device(JsonVariantConst device) {
     // Temperature sensors. Fermentrack returns the calibration as it got it from here, padded with spaces.
     if (calibration.is<const char *>()) {
         const char *text = calibration.as<const char *>();
-        return is_decimal(text + strspn(text, " "), false);
+        return is_decimal(text + strspn(text, " "));
     }
-    return is_number(calibration, false);
+    return is_number(calibration);
 }
 
 void restHandler::load_devices_from_array(JsonArray &root) {

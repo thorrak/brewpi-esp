@@ -1,6 +1,12 @@
 #define REST_TEST
 #include "rest_client_host.h"
 
+static temperature tempFrom(const char *text) {
+    temperature value = 0;
+    assert(parseTemp(text, value));
+    return value;
+}
+
 // --- Requests while the server is down or unhappy ---------------------------
 
 // Temperature control only runs between requests, so count what a dead server costs.
@@ -119,7 +125,7 @@ static void test_profile_does_not_push_status_continuously() {
     server.setpoint = "68.00 F";
     tempControl.cs.mode = Modes::beerProfile;
     run_for(60);
-    assert(tempControl.cs.beerSetting == stringToTemp("68.00 F"));
+    assert(tempControl.cs.beerSetting == tempFrom("68.00 F"));
     requests.clear();
     server.flags["updated_cc"] = true;
     run_for(100);
@@ -128,7 +134,7 @@ static void test_profile_does_not_push_status_continuously() {
     assert(!server.flags["updated_cc"]);
     // A new setpoint is still reported straight away.
     server.setpoint = "70.00 F";
-    while (tempControl.cs.beerSetting != stringToTemp("70.00 F")) pass();
+    while (tempControl.cs.beerSetting != tempFrom("70.00 F")) pass();
     requests.clear();
     run_for(1);
     assert(count("PUT", "/status/") == 1);
@@ -393,7 +399,7 @@ static void test_default_resets_are_saved() {
     tempControl.cc.beerFastFilter = 6;
     TempControl::storeConstants();
     tempControl.cs.mode = Modes::fridgeConstant;
-    tempControl.cs.fridgeSetting = stringToTemp("40.0");
+    tempControl.cs.fridgeSetting = tempFrom("40.0");
     TempControl::storeSettings();
     TempControl::initFilters();
     server.flags["default_cc"] = server.flags["default_cs"] = true;
@@ -536,17 +542,16 @@ static void test_numbers_may_be_text() {
     apply_constants(constants_with("Kp", "\"-7.25\""), true);
     assert(tempControl.cc.Kp == stringToFixedPoint("-7.25"));
     apply_constants(constants_with("tempSetMax", "\"30.0 C\""), true);
-    assert(tempControl.cc.tempSettingMax == stringToTemp("30.0 C"));
+    assert(tempControl.cc.tempSettingMax == tempFrom("30.0 C"));
 }
 
 static void test_bad_setpoint_is_left_alone() {
-    for (const char* setpoint : {"None", "null", "nan F", "F", " 68.00 F", "", "-", "68.00 K", "68.00 F ", "68,5", "1e2",
-                                 "00000000000000000068.00 F"})
+    for (const char* setpoint : {"None", "null", "nan F", "F", "", "-", "68.00 K", "68,5", "1e2"})
         for (char mode : {char(Modes::beerProfile), char(Modes::beerConstant), char(Modes::fridgeConstant)}) {
             Fermentrack server;
             boot(server);
             tempControl.cs.mode = mode;
-            tempControl.cs.beerSetting = tempControl.cs.fridgeSetting = stringToTemp("65.00 F");
+            tempControl.cs.beerSetting = tempControl.cs.fridgeSetting = tempFrom("65.00 F");
             respond = [&](const Request& request) {
                 Reply reply = server(request);
                 if (request.url.find("/status/") != std::string::npos)
@@ -554,8 +559,8 @@ static void test_bad_setpoint_is_left_alone() {
                 return reply;
             };
             run_for(60);
-            assert(tempControl.cs.beerSetting == stringToTemp("65.00 F"));
-            assert(tempControl.cs.fridgeSetting == stringToTemp("65.00 F"));
+            assert(tempControl.cs.beerSetting == tempFrom("65.00 F"));
+            assert(tempControl.cs.fridgeSetting == tempFrom("65.00 F"));
         }
 }
 
@@ -566,7 +571,19 @@ static void test_good_setpoints_are_applied() {
         tempControl.cs.mode = Modes::beerConstant;
         server.setpoint = setpoint;
         run_for(60);
-        assert(tempControl.cs.beerSetting == stringToTemp(setpoint));
+        assert(tempControl.cs.beerSetting == tempFrom(setpoint));
+    }
+}
+
+// Extra spaces and zeros do not change what was meant
+static void test_padded_setpoints_are_applied() {
+    for (const char* setpoint : {" 68.00 F", "68.00 F ", "00000000000000000068.00 F"}) {
+        Fermentrack server;
+        boot(server);
+        tempControl.cs.mode = Modes::beerConstant;
+        server.setpoint = setpoint;
+        run_for(60);
+        assert(tempControl.cs.beerSetting == tempFrom("68.00 F"));
     }
 }
 
@@ -640,6 +657,7 @@ int main(int argc, char** argv) {
         TEST(test_numbers_may_be_text),
         TEST(test_bad_setpoint_is_left_alone),
         TEST(test_good_setpoints_are_applied),
+        TEST(test_padded_setpoints_are_applied),
         TEST(test_bad_devices_are_skipped),
     };
     for (const auto& test : tests) {
