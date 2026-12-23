@@ -21,17 +21,25 @@
 #include "NumberFormats.h"
 #include <string.h>
 
+static uint8_t hexValue(char c) {
+  if (c >= 'a') return c - 'a' + 10;
+  return c >= 'A' ? c - 'A' + 10 : c - '0';
+}
+
 /**
  * \brief Parse string into 8-bit bytes
+ *
+ * \param len - Number of bytes. The string must be exactly twice as many hex digits.
+ * \return false, with data left unchanged, if the string is anything else
  */
-void parseBytes(uint8_t *data, const char *s, uint8_t len) {
-  char c;
-  while ((c = *s++)) {
-    uint8_t d = (c >= 'A' ? c - 'A' + 10 : c - '0') << 4;
-    c = *s++;
-    d |= (c >= 'A' ? c - 'A' + 10 : c - '0');
-    *data++ = d;
+bool parseBytes(uint8_t *data, const char *s, uint8_t len) {
+  const size_t digits = 2 * (size_t)len;
+  if (strlen(s) != digits || strspn(s, "0123456789abcdefABCDEF") != digits) return false;
+
+  for (uint8_t i = 0; i < len; i++) {
+    data[i] = (hexValue(s[2 * i]) << 4) | hexValue(s[2 * i + 1]);
   }
+  return true;
 }
 
 /**

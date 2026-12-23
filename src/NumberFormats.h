@@ -21,7 +21,7 @@
 
 #include <stdint.h>
 
-void parseBytes(uint8_t *data, const char *s, uint8_t len);
+bool parseBytes(uint8_t *data, const char *s, uint8_t len);
 void printBytes(const uint8_t *data, uint8_t len, char *buf);
 
 void addressToBytes(uint64_t address, uint8_t *bytes);

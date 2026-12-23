@@ -106,8 +106,11 @@ void DeviceConfig::fromJson(JsonDocument json_doc) {
     } else if(deviceHardware == DEVICE_HARDWARE_ONEWIRE_TEMP && json_doc[DeviceDefinitionKeys::address].is<const char *>()) {
         // piLink.print("Loading using string address");
         // piLink.printNewLine();
-        parseBytes(hw.address, json_doc[DeviceDefinitionKeys::address].as<const char *>(), 8);
-        copyArray(json_doc[DeviceDefinitionKeys::address], hw.address);
+        if(!parseBytes(hw.address, json_doc[DeviceDefinitionKeys::address].as<const char *>(), 8)) {
+            // Leave the slot empty rather than install a sensor that can never be found
+            setDefaults();
+            return;
+        }
 #ifdef HAS_BLUETOOTH
     } else if(json_doc[DeviceDefinitionKeys::address].is<std::string>() && (deviceHardware == DEVICE_HARDWARE_BLUETOOTH_INKBIRD)) {
         // Inkbirds use address type 0 ("public") which (incorrectly!) indicates they bought a MAC block

@@ -375,7 +375,10 @@ DeviceDefinition DeviceManager::readJsonIntoDeviceDef(const JsonDocument& doc) {
 	if(address) {
 	  switch(dev.deviceHardware) {
 		case DEVICE_HARDWARE_ONEWIRE_TEMP:
-			parseBytes(dev.address, address, 8);
+			if (!parseBytes(dev.address, address, 8)) {
+				Log.warning("Ignoring device: OneWire address is not 16 hex digits.\r\n");
+				return DeviceDefinition();	// Has no slot, so updateDeviceDefinition() does nothing with it
+			}
 			break;
 #ifdef HAS_BLUETOOTH
 		case DEVICE_HARDWARE_BLUETOOTH_INKBIRD:

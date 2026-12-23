@@ -43,7 +43,8 @@ def main():
             run(binary)
     for name in ["cooling_selector_settings", "settings_persistence", "setting_input", "device_updates", "glycol_tuning", "predictive_coast_integration", "tplink_scanner",
                  "water_test_backend", "water_test_storage", "water_test_transport", "water_test_upload_arena", "controller_memory", "static_file_serving",
-                 "crash_dump", "http_json_response", "tcp_backend", "startup_health", "bluetooth_watchdog", "iic_lcd", "rest_client"]:
+                 "crash_dump", "http_json_response", "tcp_backend", "startup_health", "bluetooth_watchdog", "iic_lcd", "rest_client",
+                 "device_manager"]:
         print(f"Running {name}", flush=True)
         run(sys.executable, ROOT / "tests" / name / "run.py")
     run(sys.executable, ROOT / "tests/http_connections/test_check.py")
