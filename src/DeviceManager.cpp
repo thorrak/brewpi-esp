@@ -314,19 +314,22 @@ void DeviceManager::uninstallDevice(DeviceConfig& config)
 		case DEVICETYPE_SWITCH_ACTUATOR:
 			if (*ppv!=&defaultActuator) {
 //				DEBUG_ONLY(logInfoInt(INFO_UNINSTALL_ACTUATOR, config.deviceFunction));
-				TempControlState::outputRemoved(config.deviceFunction, ((Actuator*)*ppv)->isActive());
-				if(((Actuator*)*ppv)->isActive())
-					((Actuator*)*ppv)->setActive(false);
-				delete (Actuator*)*ppv;
+				Actuator* removed = (Actuator*)*ppv;
+				TempControlState::outputRemoved(config.deviceFunction, removed->isActive());
+				// The HTTP server reads this pointer at any time, so replace it before deleting what it points to
 				*ppv = &defaultActuator;
+				if(removed->isActive())
+					removed->setActive(false);
+				delete removed;
 				deviceFound = true;
 			}
 			break;
 		case DEVICETYPE_SWITCH_SENSOR:
 			if (*ppv!=&defaultSensor) {
 //				DEBUG_ONLY(logInfoInt(INFO_UNINSTALL_SWITCH_SENSOR, config.deviceFunction));
-				delete (SwitchSensor*)*ppv;
+				SwitchSensor* removed = (SwitchSensor*)*ppv;
 				*ppv = &defaultSensor;
+				delete removed;
 				deviceFound = true;
 			}
 			break;

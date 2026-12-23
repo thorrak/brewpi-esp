@@ -663,6 +663,19 @@ static void saved_text_is_kept_for_older_firmware() {
     assert(read_file(0).find("\"j\"") == std::string::npos && read_file(0).find("cal16") == std::string::npos);
 }
 
+// The HTTP server can look at the output at any point, so it must not find the one that is about to be deleted.
+static bool found_removed_cooler;
+static void output_is_replaced_before_it_is_deleted() {
+    start_chamber(20);
+    static Actuator* removed;
+    removed = tempControl.cooler;
+    found_removed_cooler = false;
+    Host::on_pin_write = [](int pin) { if (pin == 26 && tempControl.cooler == removed) found_removed_cooler = true; };
+    update(R"({"i":0,"c":1,"b":0,"f":3,"h":1,"p":27,"x":true})");
+    Host::on_pin_write = nullptr;
+    assert(!relay_on(26) && !found_removed_cooler);
+}
+
 int main() {
     parses_only_whole_addresses();
     rejects_device_updates_with_a_bad_address();
@@ -683,6 +696,7 @@ int main() {
     same_device_can_move_to_another_slot();
     relay_in_a_slot_that_held_a_sensor();
     compares_with_the_device_in_use();
+    output_is_replaced_before_it_is_deleted();
     std::cout << "Device replacement passed\n";
 
     for (char unit : {'C', 'F'}) {

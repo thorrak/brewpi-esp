@@ -9,10 +9,12 @@ namespace Host {
 struct PinWrite { int pin; int level; };
 inline std::vector<PinWrite> pin_writes;
 inline int levels[64] = {};
+inline void (*on_pin_write)(int pin) = nullptr;
 }
 inline int gpio_set_level(gpio_num_t pin, uint32_t level) {
     Host::levels[pin] = level;
     Host::pin_writes.push_back({pin, int(level)});
+    if (Host::on_pin_write) Host::on_pin_write(pin);
     return 0;
 }
 inline int gpio_get_level(gpio_num_t pin) { return Host::levels[pin]; }
