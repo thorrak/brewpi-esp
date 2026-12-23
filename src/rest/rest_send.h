@@ -171,6 +171,7 @@ private:
     restMessages messages;
     restMessages pending_acks;
     void apply_pending_messages();
+    bool perform_next_action();
     bool ack_next_pending_message();
     bool reset_eeprom();
     bool reset_connection();

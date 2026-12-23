@@ -208,6 +208,247 @@ static void test_cut_off_reply_is_refused() {
     check_reply_is_refused([](Reply& reply) { reply.framing = Reply::UntilClose; });
 }
 
+// --- Messages -------------------------------------------------------------------
+
+static const char* const MIN_TIMES = R"({"MIN_COOL_OFF_TIME":301,"MIN_HEAT_OFF_TIME":302,"MIN_COOL_ON_TIME":183,)"
+    R"("MIN_HEAT_ON_TIME":184,"MIN_COOL_OFF_TIME_FRIDGE_CONSTANT":605,"MIN_SWITCH_TIME":606,)"
+    R"("COOL_PEAK_DETECT_TIME":1807,"HEAT_PEAK_DETECT_TIME":908})";
+
+static std::vector<int> min_times() {
+    return {minTimes.settings_choice, minTimes.MIN_COOL_OFF_TIME, minTimes.MIN_HEAT_OFF_TIME, minTimes.MIN_COOL_ON_TIME,
+            minTimes.MIN_HEAT_ON_TIME, minTimes.MIN_COOL_OFF_TIME_FRIDGE_CONSTANT, minTimes.MIN_SWITCH_TIME,
+            minTimes.COOL_PEAK_DETECT_TIME, minTimes.HEAT_PEAK_DETECT_TIME, minTimes.GLYCOL_WINDOW_PERIOD,
+            minTimes.GLYCOL_MIN_HEAT_ON_TIME};
+}
+
+static void test_min_times_are_applied_and_kept() {
+    Fermentrack server;
+    boot(server);
+    const std::vector<int> before = min_times();
+    server.mt = MIN_TIMES;
+    server.flags["updated_mt"] = true;
+    run_for(60);
+    const std::vector<int> expected = {MIN_TIMES_CUSTOM, 301, 302, 183, 184, 605, 606, 1807, 908, before[9], before[10]};
+    assert(min_times() == expected);
+    assert(!server.flags["updated_mt"]);
+    minTimes = MinTimes();
+    minTimes.loadFromFilesystem(); // As after a restart
+    assert(min_times() == expected);
+    assert(count("PUT", "/fullconfig/") >= 1); // The server is told what is in use now
+}
+
+static void test_bad_min_times_change_nothing() {
+    std::vector<std::string> bad = {"{}", "[]", "null", "[1,2,3]", "\"300\""};
+    for (const char* value : {"-1", "65536", "300.5", "null", "\"300\"", "true", "{}", "[]"}) {
+        std::string times = MIN_TIMES; // The last of them is wrong
+        times.replace(times.find("908"), 3, value);
+        bad.push_back(times);
+    }
+    std::string missing = MIN_TIMES;
+    missing.replace(missing.find("MIN_COOL_OFF_TIME"), 17, "UNKNOWN");
+    bad.push_back(missing);
+    for (const std::string& times : bad) {
+        Fermentrack server;
+        boot(server);
+        const std::vector<int> before = min_times();
+        server.mt = times;
+        server.flags["updated_mt"] = true;
+        run_for(60);
+        assert(min_times() == before);
+        assert(!server.flags["updated_mt"]); // Or the same bad times would be fetched forever
+    }
+}
+
+// Saving Fermentrack's form without a change must not turn the preset into a custom one.
+static void test_unchanged_min_times_keep_the_preset() {
+    Fermentrack server;
+    boot(server);
+    minTimes.settings_choice = MIN_TIMES_LOW_DELAY;
+    minTimes.setDefaults();
+    JsonDocument doc;
+    minTimes.toJson(doc);
+    serializeJson(doc, server.mt);
+    server.flags["updated_mt"] = true;
+    run_for(60);
+    assert(minTimes.settings_choice == MIN_TIMES_LOW_DELAY);
+    assert(!server.flags["updated_mt"]);
+}
+
+static bool restarts_within(unsigned seconds) {
+    try {
+        run_for(seconds);
+    } catch (const Restart&) {
+        return true;
+    }
+    return false;
+}
+
+static void test_restart_waits_for_its_acknowledgement() {
+    Fermentrack server;
+    boot(server);
+    server.flags["restart_device"] = true;
+    server.patch_status = 500;
+    // Restarting now would find the same message after the restart, and so on without end.
+    assert(!restarts_within(300));
+    assert(count("PATCH", "/messages/") >= 5);
+    assert(count("PATCH", "/messages/") <= 16);
+    assert(count("PUT", "/status/") >= 10);
+    server.patch_status = 200;
+    assert(restarts_within(35));
+    assert(!server.flags["restart_device"]);
+    reboot();
+    assert(!restarts_within(120));
+}
+
+static void test_restart_pending_through_an_outage() {
+    Fermentrack server;
+    boot(server);
+    run_for(20);
+    server.flags["restart_device"] = true;
+    while (count("GET", "/messages/") < 2) pass(); // Read, but not acknowledged yet
+    server.down = true;
+    assert(!restarts_within(300));
+    server.down = false;
+    assert(restarts_within(35));
+    reboot();
+    assert(!restarts_within(120));
+}
+
+// The server did clear the message, but its answer never arrived.
+static void test_restart_with_a_lost_reply_still_happens_once() {
+    Fermentrack server;
+    boot(server);
+    server.flags["restart_device"] = true;
+    server.flags["refresh_config"] = true; // Keeps the messages being fetched
+    bool lost = false;
+    respond = [&](const Request& request) {
+        Reply reply = server(request);
+        if (request.method == "PATCH" && !lost) {
+            lost = true;
+            reply.answered = false;
+            rest_handler.force_status_send = true; // So the messages are read again before the next try
+        }
+        return reply;
+    };
+    assert(restarts_within(60));
+    assert(!server.flags["restart_device"]);
+    reboot();
+    assert(!restarts_within(120));
+}
+
+static void test_wifi_reset_waits_for_its_acknowledgement() {
+    Fermentrack server;
+    boot(server);
+    server.flags["reset_connection"] = true;
+    server.patch_status = 500;
+    assert(!restarts_within(120));
+    assert(wifi_resets == 0);
+    assert(upstreamSettings.isRegistered());
+    server.patch_status = 200;
+    assert(restarts_within(35));
+    assert(wifi_resets == 1);
+    assert(!upstreamSettings.isRegistered());
+    assert(!server.flags["reset_connection"]);
+}
+
+static void test_factory_reset_runs_once() {
+    Fermentrack server;
+    boot(server);
+    server.flags["reset_eeprom"] = server.flags["updated_cc"] = true;
+    server.patch_status = 500;
+    run_for(120);
+    assert(factory_resets == 0);
+    server.patch_status = 200;
+    run_for(600);
+    assert(factory_resets == 1);
+    assert(!server.flags["reset_eeprom"] && !server.flags["updated_cc"]);
+}
+
+static void test_default_resets_run_once() {
+    Fermentrack server;
+    boot(server);
+    server.flags["default_cc"] = server.flags["default_cs"] = true;
+    server.patch_status = 500;
+    tempControl.cc.Kp = stringToFixedPoint("9.0");
+    tempControl.cs.mode = Modes::fridgeConstant;
+    run_for(120);
+    assert(tempControl.cc.Kp == stringToFixedPoint("9.0"));
+    assert(tempControl.cs.mode == Modes::fridgeConstant);
+    server.patch_status = 200;
+    run_for(35);
+    assert(tempControl.cc.Kp == stringToFixedPoint("5.0"));
+    assert(tempControl.cs.mode == Modes::off);
+    assert(!server.flags["default_cc"] && !server.flags["default_cs"]);
+    // What the user enters afterwards stays.
+    tempControl.cc.Kp = stringToFixedPoint("9.0");
+    run_for(120);
+    assert(tempControl.cc.Kp == stringToFixedPoint("9.0"));
+}
+
+static void test_filters_are_kept() {
+    Fermentrack server;
+    boot(server);
+    server.cc.replace(server.cc.find("\"beerFastFilt\":3"), 16, "\"beerFastFilt\":5");
+    server.cc.replace(server.cc.find("\"fridgeSlopeFilt\":3"), 19, "\"fridgeSlopeFilt\":2");
+    server.flags["updated_cc"] = true;
+    run_for(60);
+    assert(tempControl.cc.beerFastFilter == 5 && tempControl.cc.fridgeSlopeFilter == 2);
+    assert(tempControl.beerSensor->fast == 5 && tempControl.fridgeSensor->slope == 2);
+    tempControl.cc.setDefaults();
+    tempControl.cc.loadFromFilesystem();
+    assert(tempControl.cc.beerFastFilter == 5 && tempControl.cc.fridgeSlopeFilter == 2);
+}
+
+// --- Registration ---------------------------------------------------------------
+
+static UpstreamSettings::upstreamRegErrorT register_with(const std::function<void(Reply&)>& answer) {
+    Fermentrack server;
+    boot(server);
+    server.register_reply = answer;
+    upstreamSettings.deviceID[0] = upstreamSettings.apiKey[0] = '\0';
+    strcpy(upstreamSettings.username, "brewer");
+    upstreamSettings.upstreamRegistrationError = UpstreamSettings::upstreamRegErrorT::NOT_ATTEMPTED_REGISTRATION;
+    run_for(10);
+    assert(count("PUT", "/register/") == 1);
+    return upstreamSettings.upstreamRegistrationError;
+}
+
+static void test_registration_reports_why_it_failed() {
+    using Error = UpstreamSettings::upstreamRegErrorT;
+    assert(register_with(nullptr) == Error::NO_ERROR);
+    assert(upstreamSettings.isRegistered());
+    assert(!strcmp(upstreamSettings.deviceID, DEVICE_ID) && !strcmp(upstreamSettings.apiKey, API_KEY));
+    for (int code = 1; code <= 7; code++) {
+        const Error error = register_with([code](Reply& reply) {
+            reply.status = 400;
+            reply.body = R"({"success":false,"message":"Refused","msg_code":)" + std::to_string(code) + "}";
+        });
+        assert(int(error) == code);
+        assert(!upstreamSettings.isRegistered());
+        assert(!strcmp(upstreamSettings.username, "brewer")); // Kept for the next attempt
+    }
+}
+
+static void test_unusable_registration_reply_is_an_endpoint_error() {
+    const std::string id = std::string("\"") + DEVICE_ID + "\"", long_id = "\"" + std::string(40, 'a') + "\"";
+    std::vector<std::string> bodies = {
+        "", "<html>", "[]", R"({"success":true})", R"({"success":false})",
+        R"({"success":false,"msg_code":0})", R"({"success":false,"msg_code":8})", R"({"success":false,"msg_code":257})",
+        R"({"success":false,"msg_code":"3"})", R"({"success":true,"deviceID":null,"apiKey":null})",
+        R"({"success":true,"deviceID":)" + id + R"(,"apiKey":""})",
+        R"({"success":true,"deviceID":)" + long_id + R"(,"apiKey":)" + id + "}",
+        R"({"success":true,"deviceID":)" + id + R"(,"apiKey":)" + long_id + "}",
+    };
+    for (int status : {200, 400})
+        for (const std::string& body : bodies) {
+            const auto error = register_with([&](Reply& reply) { reply.status = status; reply.body = body; });
+            assert(error == UpstreamSettings::upstreamRegErrorT::REGISTRATION_ENDPOINT_ERR);
+            assert(!upstreamSettings.isRegistered());
+        }
+    assert(register_with([](Reply& reply) { reply.answered = false; }) ==
+           UpstreamSettings::upstreamRegErrorT::REGISTRATION_ENDPOINT_ERR);
+}
+
 int main(int argc, char** argv) {
     const struct { const char* name; void (*run)(); } tests[] = {
 #define TEST(name) {#name, name}
@@ -222,6 +463,18 @@ int main(int argc, char** argv) {
         TEST(test_oversized_reply_is_refused),
         TEST(test_reply_without_memory_is_refused),
         TEST(test_cut_off_reply_is_refused),
+        TEST(test_min_times_are_applied_and_kept),
+        TEST(test_bad_min_times_change_nothing),
+        TEST(test_unchanged_min_times_keep_the_preset),
+        TEST(test_restart_waits_for_its_acknowledgement),
+        TEST(test_restart_pending_through_an_outage),
+        TEST(test_restart_with_a_lost_reply_still_happens_once),
+        TEST(test_wifi_reset_waits_for_its_acknowledgement),
+        TEST(test_factory_reset_runs_once),
+        TEST(test_default_resets_run_once),
+        TEST(test_filters_are_kept),
+        TEST(test_registration_reports_why_it_failed),
+        TEST(test_unusable_registration_reply_is_an_endpoint_error),
     };
     for (const auto& test : tests) {
         if (argc > 1 && !strstr(test.name, argv[1])) continue; // Run one test by part of its name

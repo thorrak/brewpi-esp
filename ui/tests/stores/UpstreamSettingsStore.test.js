@@ -133,4 +133,21 @@ describe('UpstreamSettingsStore', () => {
         expect(store.awaitingRegistration).toBe(true);
     });
 
+    it.each([0, 1, 2, 3, 4, 5, 6, 7, 9])('unlocks the form once registration ended with code %i', async (code) => {
+        const settings = { upstreamHost: 'new.example', upstreamPort: 80, username: 'user', apiKey: '', deviceID: '', guid: '' };
+        const mockGet = jest.fn().mockResolvedValue({ ...settings, upstreamRegistrationError: 8 });
+        mande.mockReturnValue({ put: jest.fn().mockResolvedValue({ status: 'ok' }), get: mockGet });
+        const store = useUpstreamSettingsStore();
+
+        // The controller has not tried to register yet
+        await store.setUpstreamSettings('new.example', 80, 'user', '');
+        await store.getUpstreamSettings();
+        expect(store.awaitingRegistration).toBe(true);
+
+        mockGet.mockResolvedValue({ ...settings, upstreamRegistrationError: code });
+        await store.getUpstreamSettings();
+        expect(store.awaitingRegistration).toBe(false);
+        expect(store.upstreamRegistrationError).toBe(code);
+    });
+
 });

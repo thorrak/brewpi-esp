@@ -34,6 +34,10 @@ export const useUpstreamSettingsStore = defineStore("UpstreamSettingsStore", () 
                 guid.value = response.guid;
                 upstreamRegistrationError.value = response.upstreamRegistrationError;
 
+                // 8 means the controller has not tried to register yet. Anything else is a result, so show the form again.
+                if (response.upstreamRegistrationError !== 8)
+                    awaitingRegistration.value = false;
+
                 // Since the form edits the store directly, cache if we loaded the settings from the device (so we
                 // know if there are settings only because the user is typing them in)
                 loadedUpstreamSettingsFromDevice.value = response.upstreamHost.length > 0;

@@ -24,56 +24,7 @@
 
 
 void restHandler::apply_pending_messages() {
-    // Restart and reset_connection are special — they ack inline then restart the device.
-    // These are one-time events where one blocking HTTP call is acceptable.
-    if(messages.restart_device) {
-        restart_device();  // acks then calls esp_restart() — never returns
-        return;
-    }
-
-    if(messages.reset_connection) {
-        Log.infoln("Message received: reset_connection");
-        reset_connection();  // acks then calls esp_restart() — never returns
-        return;
-    }
-
-    // For everything else: apply locally and queue acks for one-at-a-time processing
-
-    if(messages.reset_eeprom) {
-        Log.infoln("Message received: reset_eeprom");
-        if(eepromManager.initializeEeprom()) {
-            logInfo(INFO_EEPROM_INITIALIZED);
-            settingsManager.loadSettings();
-        }
-        messages.reset_eeprom = false;
-        pending_acks.reset_eeprom = true;
-        // Discard dependent updates and queue their acks too
-        if(messages.updated_cs) { messages.updated_cs = false; pending_acks.updated_cs = true; }
-        if(messages.updated_cc) { messages.updated_cc = false; pending_acks.updated_cc = true; }
-        if(messages.updated_mt) { messages.updated_mt = false; pending_acks.updated_mt = true; }
-        if(messages.updated_devices) { messages.updated_devices = false; pending_acks.updated_devices = true; }
-        force_full_config_send = true;
-    }
-
-    if(messages.default_cc) {
-        Log.infoln("Message received: default_cc");
-        TempControl::loadDefaultConstants();
-        messages.default_cc = false;
-        pending_acks.default_cc = true;
-        // Cancel pending cc update
-        messages.updated_cc = false;
-        pending_acks.updated_cc = true;
-    }
-
-    if(messages.default_cs) {
-        Log.infoln("Message received: default_cs");
-        TempControl::loadDefaultSettings();
-        messages.default_cs = false;
-        pending_acks.default_cs = true;
-        // Cancel pending cs update
-        messages.updated_cs = false;
-        pending_acks.updated_cs = true;
-    }
+    // Apply locally and queue acks for one-at-a-time processing. One-time actions wait for perform_next_action().
 
     // Settings updates require an HTTP GET to fetch config — defer to fetch_and_apply_config()
     if(messages.updated_cs || messages.updated_cc || messages.updated_mt || messages.updated_devices) {
@@ -87,12 +38,36 @@ void restHandler::apply_pending_messages() {
     }
 }
 
+bool restHandler::perform_next_action() {
+    // Actions that must happen only once. Fermentrack keeps sending the message until it accepts the ack, so ack first
+    // and act only if that worked. Acting anyway could restart or reset the controller again and again.
+    // Returns true if an ack was sent.
+    static constexpr struct { const char *key; bool restMessages::*flag; bool (restHandler::*perform)(); } actions[] = {
+        { RestMessagesKeys::restart_device,   &restMessages::restart_device,   &restHandler::restart_device },
+        { RestMessagesKeys::reset_connection, &restMessages::reset_connection, &restHandler::reset_connection },
+        { RestMessagesKeys::reset_eeprom,     &restMessages::reset_eeprom,     &restHandler::reset_eeprom },
+        { RestMessagesKeys::default_cc,       &restMessages::default_cc,       &restHandler::default_cc },
+        { RestMessagesKeys::default_cs,       &restMessages::default_cs,       &restHandler::default_cs },
+    };
+
+    for (const auto &action : actions) {
+        if (!(messages.*action.flag))
+            continue;
+
+        const bool accepted = set_message_processed(action.key);
+        record_attempt(ack_retry, accepted);
+        if (accepted) {
+            messages.*action.flag = false;
+            (this->*action.perform)();
+        }
+        return true;
+    }
+    return false;
+}
+
 bool restHandler::ack_next_pending_message() {
     // Send one HTTP PATCH per call, in priority order. Returns true if an ack was sent.
     static constexpr struct { const char *key; bool restMessages::*flag; } acks[] = {
-        { RestMessagesKeys::reset_eeprom,    &restMessages::reset_eeprom },
-        { RestMessagesKeys::default_cc,      &restMessages::default_cc },
-        { RestMessagesKeys::default_cs,      &restMessages::default_cs },
         { RestMessagesKeys::updated_cs,      &restMessages::updated_cs },
         { RestMessagesKeys::updated_cc,      &restMessages::updated_cc },
         { RestMessagesKeys::updated_mt,      &restMessages::updated_mt },
@@ -116,15 +91,23 @@ bool restHandler::ack_next_pending_message() {
 }
 
 bool restHandler::reset_eeprom() {
-    // Now handled inline in apply_pending_messages()
+    Log.infoln("Message received: reset_eeprom");
+    if(eepromManager.initializeEeprom()) {
+        logInfo(INFO_EEPROM_INITIALIZED);
+        settingsManager.loadSettings();
+    }
+    // Discard dependent updates and queue their acks too
+    if(messages.updated_cs) { messages.updated_cs = false; pending_acks.updated_cs = true; }
+    if(messages.updated_cc) { messages.updated_cc = false; pending_acks.updated_cc = true; }
+    if(messages.updated_mt) { messages.updated_mt = false; pending_acks.updated_mt = true; }
+    if(messages.updated_devices) { messages.updated_devices = false; pending_acks.updated_devices = true; }
+    needs_config_fetch = false;
+    force_full_config_send = true;
     return true;
 }
 
 bool restHandler::reset_connection() {
     Log.infoln("Message received: reset_connection");
-    messages.reset_connection = false;
-    // Let the upstream know we processed this before we actually process it (since we'll (hopefully) disconnect)
-    set_message_processed(RestMessagesKeys::reset_connection);
 
     // Reset the Fermentrack upstream settings
     upstreamSettings.setDefaults();
@@ -139,20 +122,27 @@ bool restHandler::reset_connection() {
 
 bool restHandler::restart_device() {
     Log.infoln("Message received: restart_device");
-    messages.restart_device = false;
-    // Let the upstream know we processed this before we actually process it (since we'll (hopefully) disconnect)
-    set_message_processed(RestMessagesKeys::restart_device);
     esp_restart();
     return true;
 }
 
 bool restHandler::default_cc() {
-    // Now handled inline in apply_pending_messages()
+    Log.infoln("Message received: default_cc");
+    TempControl::loadDefaultConstants();
+    // Cancel pending cc update
+    messages.updated_cc = false;
+    pending_acks.updated_cc = true;
+    needs_config_fetch = false;  // Set again if other updates are waiting
     return true;
 }
 
 bool restHandler::default_cs() {
-    // Now handled inline in apply_pending_messages()
+    Log.infoln("Message received: default_cs");
+    TempControl::loadDefaultSettings();
+    // Cancel pending cs update
+    messages.updated_cs = false;
+    pending_acks.updated_cs = true;
+    needs_config_fetch = false;  // Set again if other updates are waiting
     return true;
 }
 
@@ -162,6 +152,58 @@ void load_settings_from_doc(JsonObject &root) {
     for (JsonPair kv : root) {
         SettingLoader::processSettingKeypair(kv);
     }
+}
+
+// SettingLoader only sets these on the sensors in use. Keep them as constants too, or they are neither saved nor reported.
+static void load_filters_from_doc(JsonObject &root) {
+    static constexpr struct { const char *key; uint8_t ControlConstants::*value; } filters[] = {
+        { "fridgeFastFilt",  &ControlConstants::fridgeFastFilter },
+        { "fridgeSlowFilt",  &ControlConstants::fridgeSlowFilter },
+        { "fridgeSlopeFilt", &ControlConstants::fridgeSlopeFilter },
+        { "beerFastFilt",    &ControlConstants::beerFastFilter },
+        { "beerSlowFilt",    &ControlConstants::beerSlowFilter },
+        { "beerSlopeFilt",   &ControlConstants::beerSlopeFilter },
+    };
+
+    for (const auto &filter : filters) {
+        if (root[filter.key].is<uint8_t>())
+            tempControl.cc.*filter.value = root[filter.key].as<uint8_t>();
+    }
+}
+
+/**
+ * \brief Apply the minimum times sent by Fermentrack
+ *
+ * Takes all of the times or, if any of them is missing or is not a time, none.
+ */
+static void load_min_times_from_doc(JsonVariantConst times) {
+    static constexpr struct { const char *key; uint16_t MinTimes::*value; } fields[] = {
+        { MinTimesKeys::MIN_COOL_OFF_TIME,                 &MinTimes::MIN_COOL_OFF_TIME },
+        { MinTimesKeys::MIN_HEAT_OFF_TIME,                 &MinTimes::MIN_HEAT_OFF_TIME },
+        { MinTimesKeys::MIN_COOL_ON_TIME,                  &MinTimes::MIN_COOL_ON_TIME },
+        { MinTimesKeys::MIN_HEAT_ON_TIME,                  &MinTimes::MIN_HEAT_ON_TIME },
+        { MinTimesKeys::MIN_COOL_OFF_TIME_FRIDGE_CONSTANT, &MinTimes::MIN_COOL_OFF_TIME_FRIDGE_CONSTANT },
+        { MinTimesKeys::MIN_SWITCH_TIME,                   &MinTimes::MIN_SWITCH_TIME },
+        { MinTimesKeys::COOL_PEAK_DETECT_TIME,             &MinTimes::COOL_PEAK_DETECT_TIME },
+        { MinTimesKeys::HEAT_PEAK_DETECT_TIME,             &MinTimes::HEAT_PEAK_DETECT_TIME },
+    };
+
+    bool changed = false;
+    for (const auto &field : fields) {
+        if (!times[field.key].is<uint16_t>()) {
+            Log.warning("Ignoring minimum times: %s is missing or invalid\r\n", field.key);
+            return;
+        }
+        if (times[field.key].as<uint16_t>() != minTimes.*field.value)
+            changed = true;
+    }
+    if (!changed)
+        return;
+
+    for (const auto &field : fields)
+        minTimes.*field.value = times[field.key].as<uint16_t>();
+    minTimes.settings_choice = MIN_TIMES_CUSTOM;  // The other choices ignore saved times
+    minTimes.storeToFilesystem();
 }
 
 bool restHandler::fetch_and_apply_config() {
@@ -218,6 +260,7 @@ bool restHandler::fetch_and_apply_config() {
             Log.verboseln("Updating control constants");
             JsonObject root = doc["config"]["cc"].as<JsonObject>();
             load_settings_from_doc(root);
+            load_filters_from_doc(root);
             TempControl::storeConstants();
             pending_acks.updated_cc = true;
         }
@@ -229,10 +272,10 @@ bool restHandler::fetch_and_apply_config() {
             pending_acks.updated_devices = true;
         }
 
-        if(doc["config"]["mt"].is<JsonArray>() && messages.updated_mt) {
+        if(messages.updated_mt) {
             Log.verboseln("Updating minimum times");
-            // TODO - Write this
-            pending_acks.updated_mt = true;
+            load_min_times_from_doc(doc["config"]["mt"]);
+            pending_acks.updated_mt = true;  // Even if they were refused, or the same ones would be fetched again
         }
     }
 

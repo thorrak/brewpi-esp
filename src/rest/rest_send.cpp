@@ -139,8 +139,8 @@ void restHandler::process() {
         return;
     }
 
-    // P4: Acknowledge processed messages — one HTTP PATCH per call
-    if (!ack_retry.waiting(rest_millis()) && ack_next_pending_message()) {
+    // P4: Acknowledge messages, processed or about to be — one HTTP PATCH per call
+    if (!ack_retry.waiting(rest_millis()) && (perform_next_action() || ack_next_pending_message())) {
         return;
     }
 
@@ -418,41 +418,45 @@ bool restHandler::register_device() {
         serializeJson(doc, payload);
     }
 
-    send_json_str(payload, url, response, httpMethod::HTTP_PUT);
+    sendResult result = send_json_str(payload, url, response, httpMethod::HTTP_PUT);
 
     {
         JsonDocument doc;
-        deserializeJson(doc, response.c_str(), response.size());
-
+        DeserializationError error = deserializeJson(doc, response.c_str(), response.size());
 
         // response = {'success': True, 
         // 'message': 'Device registered', 
         // 'msg_code': 0, 
-        // 'device_id': device.id, 
+        // 'deviceID': device.id, 
+        // 'apiKey': device.api_key, 
         // 'created': created}
-        if(doc["success"].is<bool>() && doc["success"].as<bool>()) {
-            bool success = doc["success"].as<bool>();
+        // A refusal comes with an HTTP error, 'success': False, and the reason in 'msg_code'
+        const char *deviceID = doc[UpstreamSettingsKeys::deviceID] | "";
+        const char *apiKey = doc[UpstreamSettingsKeys::apiKey] | "";
+        const int msg_code = doc["msg_code"] | 0;
 
-            if(success) {
-                // We successfully set the device ID & API key
-                upstreamSettings.upstreamRegistrationError = UpstreamSettings::upstreamRegErrorT::NO_ERROR;
-                strlcpy(upstreamSettings.deviceID, doc[UpstreamSettingsKeys::deviceID].as<const char *>(), sizeof(upstreamSettings.deviceID));
-                strlcpy(upstreamSettings.apiKey, doc[UpstreamSettingsKeys::apiKey].as<const char *>(), sizeof(upstreamSettings.apiKey));
-                upstreamSettings.username[0] = '\0';  // Clear the username since we now have the apiKey
-                pendingDeviceName[0] = '\0';  // Clear the pending device name
+        if(result == sendResult::success && !error && (doc["success"] | false) &&
+           deviceID[0] != '\0' && strlen(deviceID) < sizeof(upstreamSettings.deviceID) &&
+           apiKey[0] != '\0' && strlen(apiKey) < sizeof(upstreamSettings.apiKey)) {
+            // We successfully set the device ID & API key
+            upstreamSettings.upstreamRegistrationError = UpstreamSettings::upstreamRegErrorT::NO_ERROR;
+            strlcpy(upstreamSettings.deviceID, deviceID, sizeof(upstreamSettings.deviceID));
+            strlcpy(upstreamSettings.apiKey, apiKey, sizeof(upstreamSettings.apiKey));
+            upstreamSettings.username[0] = '\0';  // Clear the username since we now have the apiKey
+            pendingDeviceName[0] = '\0';  // Clear the pending device name
 
-                // Store the updated settings
-                upstreamSettings.storeToFilesystem(); 
+            // Store the updated settings
+            upstreamSettings.storeToFilesystem(); 
 
-                // Also, trigger sends
-                force_status_send = true;
-                force_full_config_send = true;
-
-            } else {
-                // We didn't set the device ID (were unable to register). Set an error code.
-                upstreamSettings.upstreamRegistrationError = (UpstreamSettings::upstreamRegErrorT) doc["msg_code"].as<uint8_t>();
-            }
-	    } else {
+            // Also, trigger sends
+            force_status_send = true;
+            force_full_config_send = true;
+        } else if(!error && doc["success"].is<bool>() && !doc["success"].as<bool>() &&
+                  msg_code > (int) UpstreamSettings::upstreamRegErrorT::NO_ERROR &&
+                  msg_code < (int) UpstreamSettings::upstreamRegErrorT::NOT_ATTEMPTED_REGISTRATION) {
+            // Fermentrack refused, and said why
+            upstreamSettings.upstreamRegistrationError = (UpstreamSettings::upstreamRegErrorT) msg_code;
+        } else {
             // Invalid response
             upstreamSettings.upstreamRegistrationError = UpstreamSettings::upstreamRegErrorT::REGISTRATION_ENDPOINT_ERR;
         } 
@@ -617,18 +621,21 @@ bool restHandler::get_messages(bool override=false) {
                 messages.updated_es = doc[RestMessagesKeys::messages][RestMessagesKeys::updated_es].as<bool>();
             if(doc[RestMessagesKeys::messages][RestMessagesKeys::updated_devices].is<bool>())
                 messages.updated_devices = doc[RestMessagesKeys::messages][RestMessagesKeys::updated_devices].as<bool>();
-            if(doc[RestMessagesKeys::messages][RestMessagesKeys::default_cc].is<bool>())
-                messages.default_cc = doc[RestMessagesKeys::messages][RestMessagesKeys::default_cc].as<bool>();
-            if(doc[RestMessagesKeys::messages][RestMessagesKeys::default_cs].is<bool>())
-                messages.default_cs = doc[RestMessagesKeys::messages][RestMessagesKeys::default_cs].as<bool>();
-            if(doc[RestMessagesKeys::messages][RestMessagesKeys::reset_eeprom].is<bool>())
-                messages.reset_eeprom = doc[RestMessagesKeys::messages][RestMessagesKeys::reset_eeprom].as<bool>();
-            if(doc[RestMessagesKeys::messages][RestMessagesKeys::reset_connection].is<bool>())
-                messages.reset_connection = doc[RestMessagesKeys::messages][RestMessagesKeys::reset_connection].as<bool>();
-            if(doc[RestMessagesKeys::messages][RestMessagesKeys::restart_device].is<bool>())
-                messages.restart_device = doc[RestMessagesKeys::messages][RestMessagesKeys::restart_device].as<bool>();
             if(doc[RestMessagesKeys::messages][RestMessagesKeys::refresh_config].is<bool>())
                 messages.refresh_config = doc[RestMessagesKeys::messages][RestMessagesKeys::refresh_config].as<bool>();
+
+            // One-time actions stay set until they are done, whatever the server says now. It may have accepted our ack
+            // without the reply getting here.
+            if(doc[RestMessagesKeys::messages][RestMessagesKeys::restart_device] | false)
+                messages.restart_device = true;
+            if(doc[RestMessagesKeys::messages][RestMessagesKeys::reset_connection] | false)
+                messages.reset_connection = true;
+            if(doc[RestMessagesKeys::messages][RestMessagesKeys::reset_eeprom] | false)
+                messages.reset_eeprom = true;
+            if(doc[RestMessagesKeys::messages][RestMessagesKeys::default_cc] | false)
+                messages.default_cc = true;
+            if(doc[RestMessagesKeys::messages][RestMessagesKeys::default_cs] | false)
+                messages.default_cs = true;
         } else {
             Log.warning("get_messages: No messages in the reply.\r\n");
             return false;
