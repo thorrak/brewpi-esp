@@ -41,7 +41,7 @@ def main():
     assert loop_body.index("ow_scanner.retry_if_stopped(oneWirePin);") < loop_body.index("WaterTest::startBackgroundServices();")
     assert "if (ow_scanner.is_running())" in loop_body
     assert "startBackgroundServices" not in function(main_source, "void setup()")
-    health_source = main_source[main_source.index("namespace RuntimeHealth {"):main_source.index("void printMem()")]
+    health_source = main_source[main_source.index("namespace RuntimeHealth {"):main_source.index("/**\n * \\brief Restart the board")]
     production = "\n".join([
         without_includes((ROOT / "src/OneWireSensorPolicy.h").read_text()),
         without_includes((ROOT / "src/OneWireScanner.h").read_text()),

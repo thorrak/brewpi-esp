@@ -59,17 +59,9 @@ namespace TiltColorNames {
 class tilt
 {
 public:
-    // tilt(const NimBLEAddress devAddress, TiltColor color_index, uint16_t temp, uint16_t grav, int16_t rssi)
-    // :deviceAddress(devAddress), color(color_index), m_lastUpdate(millis()), battery_weeks(0), 
-    // receives_battery(false), tilt_pro(false), rawTemp(temp), rawGravity(grav), hasData(true) {};
-
-    // tilt(const NimBLEAddress devAddress, TiltColor color_index)
-    // :deviceAddress(devAddress), color(color_index), m_lastUpdate(0), battery_weeks(0), 
-    // receives_battery(false), tilt_pro(false), rawTemp(0), rawGravity(0), hasData(false) {};
-
     tilt(const NimBLEAddress devAddress)
-    :deviceAddress(devAddress), color(TiltColor::TILT_COLOR_NONE), m_lastUpdate(0), battery_weeks(0), 
-    receives_battery(false), tilt_pro(false), rawTemp(0), rawGravity(0), hasData(false) {};
+    :deviceAddress(devAddress), color(TiltColor::TILT_COLOR_NONE), m_lastUpdate(0),
+    tilt_pro(false), rawTemp(0), rawGravity(0), hasData(false) {};
 
 
     void update(TiltColor color_index, uint16_t temp, uint16_t grav, uint8_t i_tx_pwr, int16_t rssi);
@@ -87,8 +79,6 @@ public:
     NimBLEAddress deviceAddress;
     TiltColor color;
     uint64_t m_lastUpdate; // Keep track of when we last updated to detect disconnection
-    uint8_t battery_weeks;  // Weeks since the last battery change (if receives_battery is true)
-    bool receives_battery;  // Tracks if this tilt sends battery life
     bool tilt_pro;  // Tracks if this tilt is "high resolution" or not (ie. is a Tilt Pro)
 
     bool operator == (const tilt& dev) const { return (deviceAddress == dev.deviceAddress && color == dev.color); }
@@ -98,7 +88,6 @@ private:
     uint16_t rawTemp;
     uint16_t rawGravity;
     bool hasData;
-    bool m_has_sent_197;        // Used to determine if the tilt sends battery life (a 197 tx_pwr followed by a non-197 tx_pwr)
 
 };
 

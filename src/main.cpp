@@ -92,14 +92,6 @@ Snapshot snapshot() {
 }
 }
 
-void printMem() {
-    const uint32_t free = esp_get_free_heap_size();
-    const uint32_t max = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
-    const uint8_t frag = 100 - (max * 100) / free;
-    printf("Free Heap: %lu, Largest contiguous block: %lu, Frag: %u%%\r\n",
-           (unsigned long)free, (unsigned long)max, frag);
-}
-
 /**
  * \brief Restart the board
  */
@@ -267,8 +259,6 @@ void brewpiLoop()
 #endif
 
   if (ticks.millis() - lastUpdate >= (1000)) { //update settings every second
-    // printMem();
-
 		lastUpdate = ticks.millis();
 
 		tempControl.updateTemperatures();
@@ -293,10 +283,6 @@ void brewpiLoop()
 
 #ifdef HAS_BLUETOOTH
 if(bt_scanner.scanning_failed()) {
-#ifdef ENABLE_HTTP_INTERFACE
-  // rest_handler.send_bluetooth_crash_report();
-  // TODO - Figure out if we want to keep this here
-#endif
   esp_restart();
 }
   bt_scanner.scan();        // Check/restart scan 

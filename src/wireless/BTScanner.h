@@ -17,7 +17,6 @@ public:
     btScanner();
     void init();
     bool scan();
-    void stop_scan();
 
     inkbird* get_or_create_inkbird(const NimBLEAddress devAddress);
     inkbird* get_inkbird(const NimBLEAddress devAddress);
@@ -25,20 +24,12 @@ public:
     tilt* get_or_create_tilt(const NimBLEAddress devAddress);
     tilt* get_tilt(const NimBLEAddress devAddress);
 
-    void purge_stale_inkbirds();
-    void purge_stale_tilts();
-
     bool scanning_failed();
 
     bool shouldRun;
 
     // 0 until the first advertisement of this boot. Atomic because the NimBLE task writes it and the main loop reads it.
     std::atomic<uint64_t> last_detected_device_at;
-
-
-private:
-    uint64_t m_last_inkbird_purge_at;
-    uint64_t m_last_tilt_purge_at;
 
 };
 

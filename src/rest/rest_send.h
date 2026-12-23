@@ -122,7 +122,6 @@ public:
     restHandler();
     void init();
     bool configured_for_fermentrack_rest();
-    bool send_bluetooth_crash_report();
     void process();
 
     // Force-send flags — set to trigger an immediate send on the next process() cycle

@@ -631,27 +631,6 @@ void UpstreamSettings::loadFromFilesystem() {
 }
 
 /**
- * \brief Process a single setting key/value pair
- *
- * \param kv - The parsed JsonPair of the setting
- */
-void UpstreamSettings::processSettingKeypair(JsonPair kv) {
-  if (kv.key() == UpstreamSettingsKeys::upstreamHost) {
-    strlcpy(upstreamHost, kv.value().as<const char *>(), 128);
-  } else if (kv.key() == UpstreamSettingsKeys::upstreamPort) {
-    upstreamPort = kv.value().as<uint16_t>();
-  } else if (kv.key() == UpstreamSettingsKeys::deviceID) {
-    strlcpy(deviceID, kv.value().as<const char *>(), 40);
-  } else if (kv.key() == UpstreamSettingsKeys::username) {
-    strlcpy(username, kv.value().as<const char *>(), 128);
-  } else if (kv.key() == UpstreamSettingsKeys::apiKey) {
-    strlcpy(apiKey, kv.value().as<const char *>(), 40);
-  }
-
-}
-
-
-/**
  * @brief Check if the device is registered with the upstream server
  * 
  * @return true - The device is registered

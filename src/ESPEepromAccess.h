@@ -25,10 +25,6 @@
 // Mount point prefix for all filesystem paths
 #define FS_PREFIX "/littlefs"
 
-// Initialize the LittleFS filesystem via ESP-IDF VFS
-// Call once during setup(), before any file operations.
-bool filesystem_init(bool format_if_failed = true);
-
 // Check if a file exists
 static inline bool fs_exists(const char* path) {
     char fullpath[288];

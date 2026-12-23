@@ -32,32 +32,6 @@
                     </DialogTitle>
 
                     <!-- Not using the listbox, as it gets hidden by the modal -->
-<!--                    <Listbox as="div" v-model="new_function">-->
-<!--                      <ListboxLabel class="block text-sm font-medium text-gray-700">Device Function</ListboxLabel>-->
-<!--                      <div class="relative mt-1">-->
-<!--                        <ListboxButton class="relative w-full cursor-default rounded-md border border-gray-300 bg-white py-2 pl-3 pr-10 text-left shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 sm:text-sm">-->
-<!--                          <span class="block truncate">{{ DeviceFunctions[new_function] }}</span>-->
-<!--                          <span class="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-2">-->
-<!--                            <ChevronUpDownIcon class="h-5 w-5 text-gray-400" aria-hidden="true" />-->
-<!--                          </span>-->
-<!--                        </ListboxButton>-->
-
-<!--                        <transition leave-active-class="transition ease-in duration-100" leave-from-class="opacity-100" leave-to-class="opacity-0">-->
-<!--                          <ListboxOptions class="absolute z-10 mt-1 max-h-60 w-full overflow-auto rounded-md bg-white py-1 text-base shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none sm:text-sm">-->
-<!--                            <ListboxOption as="template" v-for="valid_function in sensor.valid_functions()" :key="valid_function.id" :value="valid_function.id" v-slot="{ active, selected }">-->
-<!--                              <li :class="[active ? 'text-white bg-indigo-600' : 'text-gray-900', 'relative cursor-default select-none py-2 pl-3 pr-9']">-->
-<!--                                <span :class="[selected ? 'font-semibold' : 'font-normal', 'block truncate']">{{ valid_function.function_name }}</span>-->
-
-<!--                                <span v-if="selected" :class="[active ? 'text-white' : 'text-indigo-600', 'absolute inset-y-0 right-0 flex items-center pr-4']">-->
-<!--                                  <CheckIcon class="h-5 w-5" aria-hidden="true" />-->
-<!--                                </span>-->
-<!--                              </li>-->
-<!--                            </ListboxOption>-->
-<!--                          </ListboxOptions>-->
-<!--                        </transition>-->
-<!--                      </div>-->
-<!--                    </Listbox>-->
-
                     <div>
                       <label for="device_function" class="block text-sm font-medium text-gray-700">{{ $t("sensors.assign_sensor_modal.device_function") }}</label>
                       <select id="device_function" name="device_function" v-model="new_function" class="mt-1 block w-full rounded-md border-gray-300 py-2 pl-3 pr-10 text-base focus:border-indigo-500 focus:outline-none focus:ring-indigo-500 sm:text-sm">
@@ -189,15 +163,13 @@ import {
   Dialog,
   DialogOverlay,
   DialogTitle,
-  Listbox, ListboxButton,
-  ListboxLabel, ListboxOption, ListboxOptions,
   TransitionChild,
   TransitionRoot,
   Switch,
   SwitchGroup,
   SwitchLabel,
 } from '@headlessui/vue'
-import { CheckIcon, NoSymbolIcon, ChevronUpDownIcon, CogIcon, ExclamationTriangleIcon } from '@heroicons/vue/24/outline'
+import { CheckIcon, NoSymbolIcon, CogIcon, ExclamationTriangleIcon } from '@heroicons/vue/24/outline'
 import FormErrorMsg from "@/components/generic/FormErrorMsg.vue";
 import { useBrewPiSensorStore } from "@/stores/BrewPiSensorStore";
 import { useTempControlStore } from "@/stores/TempControlStore";
@@ -208,11 +180,6 @@ import { deviceFunctionLabel } from "@/mixins/BrewPiSensor";
 export default {
   name: "AssignSensorModal",
   components: {
-    ListboxOption,
-    ListboxOptions,
-    ListboxButton,
-    ListboxLabel,
-    Listbox,
     Dialog,
     DialogOverlay,
     DialogTitle,
@@ -222,7 +189,6 @@ export default {
     CogIcon,
     CheckIcon,
     NoSymbolIcon,
-    ChevronUpDownIcon,
     ExclamationTriangleIcon,
     Switch,
     SwitchGroup,
@@ -232,12 +198,10 @@ export default {
   setup() {
     const isOpen = ref(false);
     const alertOpen = ref(false);
-    const updateSuccessful = ref(false);
 
     return {
       isOpen,
       alertOpen,
-      updateSuccessful,
       ExtendedSettingsStore: useExtendedSettingsStore(),
       deviceFunctionLabel,
       BrewPiSensorStore: useBrewPiSensorStore(),  // Updated in ConfigSensorsActuators.vue
@@ -320,7 +284,6 @@ export default {
             await new Promise(resolve => setTimeout(resolve, 3000));
             this.alertOpen = true;
             loader.hide();
-            this.updateSuccessful = this.BrewPiSensorStore.deviceUpdateError;
           }
       );
     },

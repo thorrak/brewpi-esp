@@ -305,27 +305,6 @@ bool restHandler::get_url(char *url, size_t size, const char *path, const char *
 }
 
 
-bool restHandler::send_bluetooth_crash_report() {
-    std::string payload;
-    {
-        JsonDocument doc;
-        char guid[20];
-
-        getGuid(guid);
-
-        doc["uptime"] = esp_timer_get_time();
-        doc["device_id"] = guid;
-        doc["message"] = "With Arduino 3.0.4";
-
-        // Serialize the JSON document
-        serializeJson(doc, payload);
-    }
-
-    send_json_str(payload, "http://www.fermentrack.com/api/bluetooth_crash/", httpMethod::HTTP_POST);
-    return true;
-    
-}
-
 bool restHandler::send_full_config() {
     char url[256] = "";
     std::string payload;

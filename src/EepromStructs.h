@@ -264,7 +264,6 @@ public:
     void storeToFilesystem();
     void loadFromFilesystem();
     void setDefaults();
-    void processSettingKeypair(JsonPair kv);
 
     bool isRegistered();  //<! Whether or not this device has been registered with the upstream server
 

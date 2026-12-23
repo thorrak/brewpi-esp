@@ -158,8 +158,6 @@ void load_tilt_from_advert(const NimBLEAdvertisedDevice* advertisedDevice)
 btScanner::btScanner()
 {
     shouldRun = false;
-    m_last_inkbird_purge_at = 0;
-    m_last_tilt_purge_at = 0;
     last_detected_device_at = 0;
 }
 
@@ -193,14 +191,6 @@ bool btScanner::scan()
         return true; //Scan successfully started.
     return false;  //Scan failed to start
 }
-
-void btScanner::stop_scan()
-{
-    shouldRun = false;
-    NimBLEDevice::getScan()->stop();
-    NimBLEDevice::getScan()->clearResults();
-}
-
 
 inkbird* btScanner::get_inkbird(const NimBLEAddress devAddress)
 {
@@ -254,39 +244,6 @@ tilt* btScanner::get_or_create_tilt(const NimBLEAddress devAddress)
 
     return get_tilt(devAddress);  // We specifically want to access the object as referenced in the list
 }
-
-// void btScanner::purge_stale_inkbirds()
-// {
-//     // Check if we've passed the threshhold to purge devices
-//     if(esp_timer_get_time() < (1000 * BT_SCANNER_INKBIRD_PURGE_TIME + m_last_inkbird_purge_at))
-//         return;
-
-//     // We've passed the threshhold. Loop through devices and purge as appropriate
-//     for(inkbird & ib : lInkbirds) {
-//         if(esp_timer_get_time() > (ib.m_lastUpdate + (BT_SCANNER_INKBIRD_PURGE_TIME * 1000) ))
-//         {
-//             lInkbirds.remove(ib);
-//         }
-//     }
-//     m_last_inkbird_purge_at = esp_timer_get_time();
-// }
-
-// void btScanner::purge_stale_tilts()
-// {
-//     // Check if we've passed the threshhold to purge devices
-//     if(esp_timer_get_time() < (1000 * BT_SCANNER_TILT_PURGE_TIME + m_last_tilt_purge_at))
-//         return;
-
-//     // We've passed the threshhold. Loop through devices and purge as appropriate
-//     for(tilt & th : lTilts) {
-//         if(esp_timer_get_time() > (ib.m_lastUpdate + (BT_SCANNER_TILT_PURGE_TIME * 1000) ))
-//         {
-//             lTilts.remove(ib);
-//         }
-//     }
-//     m_last_tilts_purge_at = esp_timer_get_time();
-// }
-
 
 // The radio can lock up without reporting an error, so silence after having heard a device counts as a failure.
 // Silence alone does not: there may simply be no Bluetooth device in range.
