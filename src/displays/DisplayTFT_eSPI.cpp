@@ -161,12 +161,6 @@ void LcdDisplay::printAllTemperatures(){
     printFridgeSet();
 }
 
-void LcdDisplay::setDisplayFlags(uint8_t newFlags) {
-    flags = newFlags;
-    printStationaryText();
-    printAllTemperatures();
-}
-
 
 
 void LcdDisplay::printBeerTemp(){

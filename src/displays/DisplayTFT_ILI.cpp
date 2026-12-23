@@ -16,7 +16,6 @@
 
 #include "Display.h"
 #include <driver/gpio.h>
-#include "Menu.h"
 
 #include "DisplayTFT_ILI.h"
 
@@ -161,12 +160,6 @@ void LcdDisplay::printAllTemperatures(){
 #ifdef HAS_BLUETOOTH
     printGravity();
 #endif
-}
-
-void LcdDisplay::setDisplayFlags(uint8_t newFlags) {
-    flags = newFlags;
-    printStationaryText();
-    printAllTemperatures();
 }
 
 

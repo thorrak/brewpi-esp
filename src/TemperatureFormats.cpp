@@ -309,27 +309,6 @@ long_temperature convertFromInternalTempImpl(long_temperature rawTemp, bool addO
 }
 
 /**
- * \brief Convert a fixed point temperature to decimal value rounded to nearest tenth
- *
- * @param temp - Temperature to convert
- */
-int fixedToTenths(long_temperature temp){
-	temp = convertFromInternalTemp(temp);
-	return (int) ((10 * temp + intToTempDiff(5)/10) / intToTempDiff(1)); // return rounded result in tenth of degrees
-}
-
-
-/**
- * \brief Convert a decimal value temperature to the internal representation
- *
- * \param temp - Temperature to convert
- */
-temperature tenthsToFixed(int temp){
-	long_temperature fixedPointTemp = convertToInternalTemp(((long_temperature) temp * intToTempDiff(1) + 5) / 10);
-	return constrainTemp16(fixedPointTemp);
-}
-
-/**
  * \brief Constrain a temp within bounds
  *
  * @param valLong - Temperature to constrain

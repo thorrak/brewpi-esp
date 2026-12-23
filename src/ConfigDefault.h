@@ -33,18 +33,6 @@
 #define BREWPI_STATIC_CONFIG BREWPI_SHIELD_REV_C
 #endif
 
-/*
- * LCD Display using a shift register.
- * For diy-shields prior to the revA shield, this should be set to 0.
- */
-#ifndef BREWPI_SHIFT_LCD
-#if BREWPI_STATIC_CONFIG != BREWPI_SHIELD_DIY
-	#define BREWPI_SHIFT_LCD 1
-#else
-	#define BREWPI_SHIFT_LCD 0
-#endif
-#endif
-
 // Enable printing debug only log messages and debug only wrapped statements
 #ifndef BREWPI_DEBUG
 #define BREWPI_DEBUG 0
@@ -87,32 +75,14 @@
 #endif
 
 /**
- * Enable the LCD menu.
- */
-#ifndef BREWPI_MENU
-#define BREWPI_MENU 1
-#endif
-
-/**
  * \def BREWPI_LCD
  * \brief Enable the LCD display and select its type.
- *
- * Without this, a NullDisplay is used.
  * \ingroup display
  */
 #ifndef BREWPI_LCD
 #define BREWPI_LCD 1
 
  // #define BREWPI_IIC       1      // LCD display connected to I2C.
- // #define BREWPI_OLED      1
-
-/**
- * \def BREWPI_SHIFT_LCD
- * \brief LCD is attached to SPI bus (using level shifters)
- *
- * \ingroup display
- */
-#define BREWPI_SHIFT_LCD 1
 
 #endif // endif BREWPI_LCD
 
@@ -126,22 +96,6 @@
  */
 #ifndef BACKLIGHT_AUTO_OFF_PERIOD
 #define BACKLIGHT_AUTO_OFF_PERIOD 60
-#endif
-
-#ifndef BREWPI_BUZZER
-	#if BREWPI_STATIC_CONFIG==BREWPI_SHIELD_DIY
-		#define BREWPI_BUZZER 0
-	#else
-		#define BREWPI_BUZZER 1
-	#endif
-#endif
-
-#ifndef BREWPI_ROTARY_ENCODER
-#if BREWPI_STATIC_CONFIG==BREWPI_SHIELD_DIY
-	#define BREWPI_ROTARY_ENCODER 0
-#else
-	#define BREWPI_ROTARY_ENCODER 1
-#endif	
 #endif
 
 /**

@@ -31,7 +31,6 @@
 #include "Ticks.h"
 #include "EepromManager.h"
 #include "TempSensorDisconnected.h"
-#include "RotaryEncoder.h"
 #include "ChamberMode.h"
 #include "GlycolMode.h"
 #include <cmath>

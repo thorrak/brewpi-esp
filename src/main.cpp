@@ -17,10 +17,7 @@
 #include "Display.h"
 #include "TempControl.h"
 #include "PiLink.h"
-#include "Menu.h"
 #include "Pins.h"
-#include "RotaryEncoder.h"
-#include "Buzzer.h"
 #include "TempSensor.h"
 #include "Ticks.h"
 #include "Sensor.h"
@@ -193,12 +190,6 @@ void setup()
   bt_scanner.init();
 #endif
 
-#if BREWPI_BUZZER
-	buzzer.init();
-	buzzer.beep(2, 500);
-#endif
-
-
 	piLink.init();  // Initializes either the serial or telnet connection
 
 #ifdef EXTERN_SENSOR_ACTUATOR_SUPPORT
@@ -244,8 +235,6 @@ void setup()
     promServer.setup();
 #endif
 
-//	rotaryEncoder.init();
-
 	logDebug("init complete");
   rest_handler.init();
 }
@@ -274,8 +263,6 @@ void brewpiLoop()
         DisplayType::init();
         DisplayType::printStationaryText();
         DisplayType::printState();
-
-        rotaryEncoder.init();
     }
 #endif
 
@@ -283,10 +270,6 @@ void brewpiLoop()
     // printMem();
 
 		lastUpdate = ticks.millis();
-
-#if BREWPI_BUZZER
-		buzzer.setActive(alarm_actuator.isActive() && !buzzer.isActive());
-#endif
 
 		tempControl.updateTemperatures();
 
@@ -299,13 +282,6 @@ void brewpiLoop()
           piLink.sendStateNotification();
 		}
 		tempControl.updateOutputs();
-
-#if BREWPI_MENU
-		if (!WaterTest::controlOwned() && rotaryEncoder.pushed()) {
-			rotaryEncoder.resetPushed();
-			menu.pickSettingToChange();
-		}
-#endif
 
 		// update the lcd for the chamber being displayed
     display.printAll();

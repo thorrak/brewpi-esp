@@ -191,9 +191,6 @@ char * fixedPointToString(char * s, temperature rawValue, uint8_t numDecimals, u
 bool parseFixedPoint(const char * text, temperature & value);
 long_temperature stringToFixedPoint(const char * numberString);
 
-int fixedToTenths(long_temperature temperature);
-temperature tenthsToFixed(int temperature);
-
 temperature constrainTemp(long_temperature val, temperature lower, temperature upper);
 
 temperature constrainTemp16(long_temperature val);

@@ -30,7 +30,6 @@
 
 #include "Display.h"
 #include "DisplayLcd.h"
-#include "Menu.h"
 #include "TempControl.h"
 #include "TemperatureFormats.h"
 #include "Pins.h"
@@ -104,19 +103,6 @@ void LcdDisplay::printAllTemperatures(){
 	printFridgeTemp();
 	printFridgeSet();
 }
-
-/**
- * \brief Set the display configuration flags
- *
- * Updates the display configuration and then forces a redraw.
- * @param newFlags - New flag values
- */
-void LcdDisplay::setDisplayFlags(uint8_t newFlags) {
-	flags = newFlags;
-	printStationaryText();
-	printAllTemperatures();
-}
-
 
 /**
  * Print beer temperature
