@@ -11,7 +11,7 @@
  */
 inline bool is_decimal(const char *text) {
     const char *end = text;
-    if (*end == '-') end++;
+    if (*end == '-' || *end == '+') end++;
     size_t digits = 0;
     for (bool point = false; isdigit((unsigned char)*end) || (*end == '.' && !point); end++) {
         if (*end == '.') point = true;

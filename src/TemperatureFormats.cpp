@@ -145,8 +145,9 @@ static const char * skipSpaces(const char * text){
 static bool readNumber(const char *& text, long_temperature & value){
 	const char * next = skipSpaces(text);
 	const bool negative = *next == '-';
-	if(negative) next++;
-	if(!isdigit((unsigned char) *next)) return false;
+	if(negative || *next == '+') next++;
+	// Either side of the point can be left out, but not both
+	if(!isdigit((unsigned char) next[*next == '.' ? 1 : 0])) return false;
 
 	// Digits that make no difference are skipped, so that nothing here can overflow:
 	// 10000 degrees is already far out of range, and a millionth is far below the resolution.
@@ -158,7 +159,6 @@ static bool readNumber(const char *& text, long_temperature & value){
 	long_temperature scale = 1;
 	if(*next == '.'){
 		next++;
-		if(!isdigit((unsigned char) *next)) return false;
 		for(; isdigit((unsigned char) *next); next++){
 			if(scale < 1000000){
 				fracPart = fracPart * 10 + (*next - '0');

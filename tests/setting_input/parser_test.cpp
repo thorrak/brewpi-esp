@@ -40,6 +40,7 @@ static void whole_numbers_and_decimals() {
         {"19.61111", 19.61111}, {"19.611111", 19.611111}, {"19.6111111", 19.6111111},
         {"19.999999999", 20}, {"0.99999", 1}, {"-0.000000000000000000001", 0},
         {" 20.5", 20.5}, {"20.5  ", 20.5}, {"  -0.5 ", -0.5},
+        {".5", 0.5}, {"-.5", -0.5}, {"5.", 5}, {"5. ", 5}, {"+5", 5}, {"+.5", 0.5},
     };
     for (const auto& number : numbers) {
         // A longer number read just before must not leave anything behind.
@@ -82,7 +83,7 @@ static void values_beyond_the_range_are_constrained() {
 }
 
 static void anything_else_is_refused() {
-    for (const char* text : {"", " ", "-", ".", "-.", ".5", "5.", "5. ", "+5", "--5", "- 5", "1 2", "20.5.5", "20,5", "20..5",
+    for (const char* text : {"", " ", "-", "+", ".", "-.", ". 5", "5. 5", "+-5", "--5", "- 5", "1 2", "20.5.5", "20,5", "20..5",
                              "1e3", "1e-05", "1e+06", "0x10", "nan", "inf", "-inf", "null", "true", "abc", "20abc", "20.5abc",
                              "20 K", "20 c", "20 CF", "20 C 5", "C", "F", "20\n", "20.-5"}) {
         for (Parser parser : {parseTemp, parseTempDiff, parseFixedPoint}) {
