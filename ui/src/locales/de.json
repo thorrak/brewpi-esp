@@ -165,7 +165,8 @@
     "refresh_devices_long": "Geräte aktualisieren",
     "refresh_devices_short": "Aktualisieren",
     "pin_device_number": "Pin {pin_number}",
-    "inkbird_external_probe": "Externe Sonde"
+    "inkbird_external_probe": "Externe Sonde",
+    "not_detected": "Nicht erkannt"
   },
   "upstream_settings": {
     "fermentrack_settings": "Fermentrack-Einstellungen",

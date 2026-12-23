@@ -338,6 +338,8 @@ private:
 	static void enumerateTplinkDevices(EnumerateHardware& h, EnumDevicesCallback callback, JsonDocument* doc);
 #endif
 
+	static void enumerateInstalledDevices(EnumerateHardware& h, JsonDocument& doc);
+
 	static void outputEnumeratedDevices(DeviceConfig* config, void* pv, JsonDocument* doc);
 	static void handleEnumeratedDevice(DeviceConfig config, EnumerateHardware& h, EnumDevicesCallback callback, JsonDocument* doc);
 	static void readTempSensorValue(DeviceHardware hw_type, DeviceConfig::Hardware hw, char* out);

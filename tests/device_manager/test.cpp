@@ -120,6 +120,10 @@ static void erase() {
     ESPEepromAccess::zapData();
     ow_scanner.devices.clear();
     tp_link_scanner.lTPLinkPlugs.clear();
+#ifdef HAS_BLUETOOTH
+    lInkbirds.clear();
+    lTilts.clear();
+#endif
     extendedSettings.setDefaults();
     restart();
 }
@@ -723,6 +727,145 @@ static void output_is_replaced_before_it_is_deleted() {
     assert(!relay_on(26) && !found_removed_cooler);
 }
 
+// ---- Listing the hardware ----
+
+static const std::string plug_mac = "68:FF:7B:A0:3D:03";
+static const std::string cooler_on_plug = R"({"i":4,"c":1,"b":0,"f":3,"h":7,"a":"68:FF:7B:A0:3D:03","n":"01"})";
+
+static JsonDocument hardware(EnumerateHardware spec = EnumerateHardware()) {
+    JsonDocument doc;
+    DeviceManager::enumerateHardware(doc, spec);
+    return doc;
+}
+
+// The only entry for a slot.
+static JsonObjectConst in_slot(const JsonDocument& doc, int slot) {
+    JsonObjectConst found;
+    for (JsonObjectConst device : doc.as<JsonArrayConst>()) {
+        if (device["i"] != slot) continue;
+        assert(found.isNull());
+        found = device;
+    }
+    return found;
+}
+static bool lists(const JsonDocument& doc, int slot) { return !in_slot(doc, slot).isNull(); }
+static bool marked(const JsonDocument& doc, int slot) { return in_slot(doc, slot)["m"] == true; }
+
+static void lists_only_what_is_found_when_nothing_is_installed() {
+    erase();
+    connect_probe(fridge_probe, 20);
+    tp_link_scanner.lTPLinkPlugs.push_back({"68:FF:7B:A0:3D:03", "01", "Fridge"});
+    auto pin = [](int number, const char* alias) {
+        return R"({"c":1,"b":0,"f":0,"h":1,"p":)" + std::to_string(number) + R"(,"x":true,"d":false,"r":")" + alias + R"(","i":-1},)";
+    };
+    std::string text;
+    serializeJson(hardware(), text);
+    assert(text == R"([{"c":1,"b":0,"f":0,"h":2,"p":)" + std::to_string(oneWirePin) + R"(,"x":false,"d":false,"a":")" + fridge_probe +
+        R"(","j":"0.000","i":-1},)" + pin(heatingPin, "Heat") + pin(coolingPin, "Cool") + pin(doorPin, "Door") +
+        R"({"c":1,"b":0,"f":0,"h":7,"p":0,"x":false,"d":false,"a":"68:FF:7B:A0:3D:03","n":"01","r":"Fridge","i":-1}])");
+}
+
+static void lists_installed_devices_that_were_not_found() {
+    erase();
+    update(R"({"i":1,"c":1,"b":0,"f":2,"h":1,"p":)" + std::to_string(heatingPin) + "}");
+    update(onewire(2, DEVICE_CHAMBER_TEMP, fridge_probe, R"(,"j":1.5)"));
+    update(cooler_on_plug);
+    restart();
+    const size_t pins = 3;
+    for (int values : {0, 1}) {
+        EnumerateHardware spec;
+        spec.values = values;
+        const JsonDocument doc = hardware(spec);
+        assert(marked(doc, 2) && marked(doc, 4));
+        assert(in_slot(doc, 2)["a"] == fridge_probe && in_slot(doc, 2)["f"] == int(DEVICE_CHAMBER_TEMP) && in_slot(doc, 2)["j"] == "1.500");
+        assert(in_slot(doc, 4)["a"] == plug_mac && in_slot(doc, 4)["n"] == "01" && in_slot(doc, 4)["f"] == int(DEVICE_CHAMBER_COOL));
+        assert(in_slot(doc, 4)["r"].isNull() && in_slot(doc, 4)["v"].isNull());
+        // The same as for a probe that was found but does not answer.
+        if (values) assert(in_slot(doc, 2)["v"] == "null");
+        else assert(in_slot(doc, 2)["v"].isNull());
+        assert(lists(doc, 1) && in_slot(doc, 1)["m"].isNull());
+    }
+
+    // Once they are found they are listed by the scanners, and not a second time.
+    connect_probe(fridge_probe, 20);
+    tp_link_scanner.lTPLinkPlugs.push_back({"68:FF:7B:A0:3D:03", "01", "Fridge"});
+    EnumerateHardware spec;
+    spec.values = 1;
+    const JsonDocument doc = hardware(spec);
+    assert(doc.size() == pins + 2 && lists(doc, 1) && lists(doc, 2) && lists(doc, 4));
+    for (JsonObjectConst device : doc.as<JsonArrayConst>()) assert(device["m"].isNull());
+    assert(in_slot(doc, 2)["v"].as<std::string>().find("20.0") != std::string::npos && in_slot(doc, 4)["r"] == "Fridge");
+
+    // Another outlet of the same strip is not this one.
+    std::strcpy(tp_link_scanner.lTPLinkPlugs.front().child_id, "02");
+    assert(marked(hardware(), 4) && hardware().size() == pins + 3);
+}
+
+static void lists_wireless_sensors_that_were_not_found() {
+#ifdef HAS_BLUETOOTH
+    erase();
+    update(R"({"i":2,"c":1,"b":0,"f":5,"h":5,"a":"49:42:06:00:05:08"})");
+    update(R"({"i":3,"c":1,"b":1,"f":9,"h":6,"a":"df:02:b9:9d:38:25"})");
+    // Installing a wireless sensor adds it to the scanner's list. This must not depend on that.
+    lInkbirds.clear();
+    lTilts.clear();
+    EnumerateHardware spec;
+    spec.values = 1;
+    JsonDocument doc = hardware(spec);
+    assert(marked(doc, 2) && in_slot(doc, 2)["a"] == "49:42:06:00:05:08" && in_slot(doc, 2)["v"] == "null");
+    assert(marked(doc, 3) && in_slot(doc, 3)["a"] == "df:02:b9:9d:38:25" && in_slot(doc, 3)["v"] == "null");
+
+    bt_scanner.get_or_create_inkbird(NimBLEAddress("49:42:06:00:05:08", 0));
+    bt_scanner.get_or_create_tilt(NimBLEAddress("df:02:b9:9d:38:25", 1));
+    doc = hardware(spec);
+    assert(lists(doc, 2) && !marked(doc, 2) && lists(doc, 3) && !marked(doc, 3));
+#endif
+}
+
+static void lists_every_slot_that_has_the_same_hardware() {
+    erase();
+    connect_probe(fridge_probe, 20);
+    update(onewire(2, DEVICE_CHAMBER_TEMP, fridge_probe));
+    update(onewire(5, DEVICE_CHAMBER_ROOM_TEMP, fridge_probe));
+    update(cooler_on_pin);
+    update(R"({"i":6,"c":1,"b":0,"f":4,"h":1,"p":26,"x":true})");
+    update(R"({"i":7,"c":1,"b":0,"f":7,"h":1,"p":27,"x":true})");  // Not one of the pins that are offered
+    JsonDocument doc = hardware();
+    for (int slot : {0, 2, 5, 6, 7}) assert(lists(doc, slot) && in_slot(doc, slot)["m"].isNull());
+
+    ow_scanner.devices.clear();
+    doc = hardware();
+    for (int slot : {0, 6, 7}) assert(lists(doc, slot) && in_slot(doc, slot)["m"].isNull());
+    assert(marked(doc, 2) && marked(doc, 5));
+}
+
+static void filters_apply_to_devices_that_were_not_found() {
+    erase();
+    update(cooler_on_pin);
+    update(onewire(2, DEVICE_CHAMBER_TEMP, fridge_probe));
+    update(R"({"i":4,"c":1,"b":0,"f":2,"h":7,"a":"68:FF:7B:A0:3D:03","n":"01"})");
+    update(R"({"i":7,"c":1,"b":0,"f":7,"h":1,"p":27,"x":true})");
+    auto slots = [](void (*set)(EnumerateHardware&)) {
+        EnumerateHardware spec;
+        set(spec);
+        const JsonDocument doc = hardware(spec);
+        std::string found;
+        for (int slot : {0, 2, 4, 7}) if (lists(doc, slot)) found += std::to_string(slot);
+        return found;
+    };
+    assert(slots([](EnumerateHardware&) {}) == "0247");
+    assert(slots([](EnumerateHardware& spec) { spec.hardware = DEVICE_HARDWARE_ONEWIRE_TEMP; }) == "2");
+    assert(slots([](EnumerateHardware& spec) { spec.hardware = DEVICE_HARDWARE_TPLINK_SWITCH; }) == "4");
+    assert(slots([](EnumerateHardware& spec) { spec.hardware = DEVICE_HARDWARE_PIN; }) == "07");
+    assert(slots([](EnumerateHardware& spec) { spec.function = DEVICE_BEER_TEMP; }) == "2");
+    assert(slots([](EnumerateHardware& spec) { spec.function = DEVICE_CHAMBER_HEAT; }) == "047");
+    assert(slots([](EnumerateHardware& spec) { spec.function = DEVICE_CHAMBER_DOOR; }) == "07");
+    // A wireless device has no pin. One that was found is listed whatever the pin, and so is one that was not.
+    assert(slots([](EnumerateHardware& spec) { spec.pin = 27; }) == "47");
+    assert(slots([](EnumerateHardware& spec) { spec.pin = oneWirePin; }) == "24");
+    assert(slots([](EnumerateHardware& spec) { spec.unused = 1; }) == "");
+}
+
 int main() {
     parses_only_whole_addresses();
     rejects_device_updates_with_a_bad_address();
@@ -757,4 +900,11 @@ int main() {
     older_files_are_read_as_before();
     saved_text_is_kept_for_older_firmware();
     std::cout << "Calibration passed\n";
+
+    lists_only_what_is_found_when_nothing_is_installed();
+    lists_installed_devices_that_were_not_found();
+    lists_wireless_sensors_that_were_not_found();
+    lists_every_slot_that_has_the_same_hardware();
+    filters_apply_to_devices_that_were_not_found();
+    std::cout << "Hardware list passed\n";
 }

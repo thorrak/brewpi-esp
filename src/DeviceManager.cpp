@@ -881,9 +881,13 @@ inline void DeviceManager::readTempSensorValue(DeviceHardware hw_type, DeviceCon
 	}
 #ifdef HAS_BLUETOOTH
 	else if(hw_type == DEVICE_HARDWARE_BLUETOOTH_INKBIRD) {
-		temp = bt_scanner.get_inkbird(hw.btAddress)->getTempFixedPoint();
+		inkbird* ib = bt_scanner.get_inkbird(hw.btAddress);
+		if (ib)
+			temp = ib->getTempFixedPoint();
 	} else if(hw_type == DEVICE_HARDWARE_BLUETOOTH_TILT) {
-		temp = bt_scanner.get_tilt(hw.btAddress)->getTempFixedPoint();
+		tilt* th = bt_scanner.get_tilt(hw.btAddress);
+		if (th)
+			temp = th->getTempFixedPoint();
 	}
 #endif
 
@@ -1059,7 +1063,85 @@ void DeviceManager::enumerateTplinkDevices(EnumerateHardware& h, EnumDevicesCall
 #endif
 
 /**
+ * \brief Check if the hardware of an installed device has been found since startup
+ *
+ * Nothing shows whether something is connected to a pin, so a pin always counts as found.
+ */
+static bool isHardwareFound(const DeviceConfig& config)
+{
+	switch (config.deviceHardware) {
+		case DEVICE_HARDWARE_ONEWIRE_TEMP:
+			return ow_scanner.get_by_bytes(config.hw.address) != nullptr;
+#ifdef HAS_BLUETOOTH
+		case DEVICE_HARDWARE_BLUETOOTH_INKBIRD:
+			return bt_scanner.get_inkbird(config.hw.btAddress) != nullptr;
+		case DEVICE_HARDWARE_BLUETOOTH_TILT:
+			return bt_scanner.get_tilt(config.hw.btAddress) != nullptr;
+#endif
+#ifdef EXTERN_SENSOR_ACTUATOR_SUPPORT
+		case DEVICE_HARDWARE_TPLINK_SWITCH:
+			return tp_link_scanner.get_tplink_plug(config.hw.tplink_mac, config.hw.tplink_child_id) != nullptr;
+#endif
+		default:
+			return true;
+	}
+}
+
+
+/**
+ * \brief Check if the list of devices already has the one in this slot
+ */
+static bool isListed(const JsonDocument& doc, device_slot_t slot)
+{
+	for (JsonObjectConst device : doc.as<JsonArrayConst>()) {
+		if (device[DeviceDefinitionKeys::index].as<int>() == slot)
+			return true;
+	}
+	return false;
+}
+
+
+/**
+ * \brief Add the installed devices that are not in the list yet
+ *
+ * Clients pick a free slot from the list, so every slot in use has to be in it. The scanners leave out a device that has
+ * not been found since startup, and all but the first of the slots that hold the same hardware.
+ *
+ * \param h - Hardware spec, used to filter devices the same way as those that were found
+ * \param doc - JsonDocument with the devices that were found
+ */
+void DeviceManager::enumerateInstalledDevices(EnumerateHardware& h, JsonDocument& doc)
+{
+	if (h.unused)
+		return;
+
+	for (device_slot_t slot=0; slot<Config::EepromFormat::MAX_DEVICES; slot++) {
+		DeviceConfig config = eepromManager.fetchDevice(slot);
+		if (config.deviceFunction == DEVICE_NONE || isListed(doc, slot))
+			continue;
+		if (h.hardware != -1 && h.hardware != config.deviceHardware)
+			continue;
+		// Wireless devices have no pin, so this filter does not apply to them
+		if (h.pin != -1 && h.pin != config.hw.pinNr && (isDigitalPin(config.deviceHardware) || isOneWire(config.deviceHardware)))
+			continue;
+		if (h.function && !isAssignable(deviceType(DeviceFunction(h.function)), config.deviceHardware))
+			continue;
+
+		char value[10] = "";
+		if (h.values && deviceType(config.deviceFunction) == DEVICETYPE_TEMP_SENSOR)
+			readTempSensorValue(config.deviceHardware, config.hw, value);
+
+		serializeJsonDevice(doc, slot, config, value);
+		if (!isHardwareFound(config))
+			doc[doc.size() - 1][DeviceDefinitionKeys::missing] = true;
+	}
+}
+
+
+/**
  * \brief Output devices matching hardware spec passed in
+ *
+ * These are the devices that were found, and the installed ones whether they were found or not.
  */
 void DeviceManager::enumerateHardware(JsonDocument& doc, EnumerateHardware spec)
 {
@@ -1088,6 +1170,7 @@ void DeviceManager::enumerateHardware(JsonDocument& doc, EnumerateHardware spec)
 	}
 #endif
 
+	enumerateInstalledDevices(spec, doc);
 }
 
 /**
