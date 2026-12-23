@@ -20,6 +20,18 @@ constexpr temperature celsius(double degrees) { return temperature(degrees * 512
 static const char* const unusable[] = {"null", "\"null\"", "\"\"", "\" \"", "\"abc\"", "[]", "[20]", "{}", "{\"a\":20}",
                                        "1e999", "-1e999", "\"nan\"", "\"inf\"", "\"1e3\"", "\"20.5.5\""};
 
+// Both ends of what may be set, and the nearest tenth of a degree outside them. A client can send either as a number
+// or as text, and text can name a unit that is not the configured one.
+struct Setpoint { char format; const char* text; double celsius; };
+static const Setpoint at_the_limits[] = {
+    {'C', "-5", -5}, {'C', "45", 45}, {'F', "23", -5}, {'F', "113", 45},
+    {'F', "\"-5.0 C\"", -5}, {'F', "\"45.0 C\"", 45}, {'C', "\"23.0 F\"", -5}, {'C', "\"113.0 F\"", 45}};
+static const struct { char format; const char* text; } outside_the_limits[] = {
+    {'C', "-5.1"}, {'C', "45.1"}, {'F', "22.9"}, {'F', "113.1"},
+    {'F', "\"-5.1 C\""}, {'F', "\"45.1 C\""}, {'C', "\"22.9 F\""}, {'C', "\"113.1 F\""},
+    {'C', "68"}, {'F', "20"}, // Meant in the other unit
+    {'C', "1000000"}, {'F', "1000000"}, {'C', "-1e30"}, {'F', "-1e30"}};
+
 struct Number { const char* key; temperature ControlConstants::* field; };
 static const Number temperatures[] = {
     {"tempSetMin", &ControlConstants::tempSettingMin}, {"tempSetMax", &ControlConstants::tempSettingMax}};
@@ -89,8 +101,8 @@ static void serial_accepts_what_clients_send() {
         serial("{" + pair("beerSet", whole) + "}");
         assert(tempControl.cs.beerSetting == celsius(20)); // No fraction left over from 20.5
     }
-    serial("{beerSet:\"-15.5\"}");
-    assert(tempControl.cs.beerSetting == celsius(-15.5));
+    serial("{beerSet:\"-4.5\"}");
+    assert(tempControl.cs.beerSetting == celsius(-4.5));
     serial("{beerSet:-0.5}");
     assert(tempControl.cs.beerSetting == celsius(-0.5));
 
@@ -138,9 +150,32 @@ static void serial_constants() {
     }
     // Numbers that need an exponent, or do not fit, end up at zero or at the limit.
     start();
-    serial("{\"Kp\":0.00001,\"Ki\":100,\"Kd\":-1e30,\"beerSet\":1000000,\"fridgeSet\":-1e30}");
+    serial("{\"Kp\":0.00001,\"Ki\":100,\"Kd\":-1e30,\"tempSetMax\":1000000,\"tempSetMin\":-1e30}");
     assert(tempControl.cc.Kp == 0 && tempControl.cc.Ki == MAX_TEMP && tempControl.cc.Kd == MIN_TEMP);
-    assert(tempControl.cs.beerSetting == MAX_TEMP && tempControl.cs.fridgeSetting == MIN_TEMP);
+    assert(tempControl.cc.tempSettingMax == MAX_TEMP && tempControl.cc.tempSettingMin == MIN_TEMP);
+}
+
+static void serial_setpoint_limits() {
+    for (const Setpoint& sent : at_the_limits) {
+        start(Modes::beerConstant, sent.format);
+        serial("{" + pair("beerSet", sent.text) + "," + pair("fridgeSet", sent.text) + "}");
+        assert(piLink.output.empty());
+        assert(tempControl.cs.beerSetting == celsius(sent.celsius) && tempControl.cs.fridgeSetting == celsius(sent.celsius));
+    }
+    for (const auto& sent : outside_the_limits) for (const char* key : {"beerSet", "fridgeSet"}) {
+        start(Modes::fridgeConstant, sent.format);
+        const std::string before = snapshot();
+        serial("{" + pair(key, sent.text) + "}");
+        if (snapshot() != before || piLink.output.find(std::string("Invalid ") + key) != 0) {
+            std::cerr << "applied or did not report " << key << ": " << sent.text << " in " << sent.format << "\n";
+            assert(false);
+        }
+        assert(piLink.beer_note.empty() && piLink.fridge_note.empty());
+    }
+    // The limits of the fridge do not apply: a cold crash is below their default minimum of 1 C.
+    start(Modes::beerConstant, 'F');
+    serial("{beerSet:33}");
+    assert(tempControl.cs.beerSetting < tempControl.cc.tempSettingMin && std::abs(tempControl.cs.beerSetting - celsius(5 / 9.)) <= 1);
 }
 
 static void serial_ignores_unusable_values() {
@@ -293,6 +328,29 @@ static void http_mode() {
     assert(tempControl.cs.fridgeSetting == celsius(4));
 }
 
+static void http_mode_setpoint_limits() {
+    for (char next : {Modes::beerConstant, Modes::fridgeConstant}) {
+        const std::string new_mode = pair("newMode", std::string("\"") + next + "\"") + ",";
+        for (const Setpoint& sent : at_the_limits) {
+            start(Modes::off, sent.format);
+            assert(mode("{" + new_mode + pair("setPoint", sent.text) + "}") && tempControl.cs.mode == next);
+            assert((next == Modes::beerConstant ? tempControl.cs.beerSetting : tempControl.cs.fridgeSetting) == celsius(sent.celsius));
+        }
+        for (const auto& sent : outside_the_limits) {
+            // With a change of mode, and for the mode already in use
+            for (char current : {char(Modes::off), next}) {
+                start(current, sent.format);
+                const std::string before = snapshot();
+                const std::string body = "{" + (current == next ? "" : new_mode) + pair("setPoint", sent.text) + "}";
+                if (mode(body) || snapshot() != before || tempControl.settings_writes) {
+                    std::cerr << "applied or did not refuse " << body << " in " << sent.format << "\n";
+                    assert(false);
+                }
+            }
+        }
+    }
+}
+
 static void http_mode_without_a_setpoint() {
     for (char next : {Modes::beerConstant, Modes::fridgeConstant, Modes::beerProfile, Modes::test}) {
         start(Modes::off);
@@ -355,11 +413,13 @@ static void http_mode_is_all_or_nothing() {
 int main() {
     serial_accepts_what_clients_send();
     serial_constants();
+    serial_setpoint_limits();
     serial_ignores_unusable_values();
     upstream_setpoints();
     http_constants();
     http_constants_are_all_or_nothing();
     http_mode();
+    http_mode_setpoint_limits();
     http_mode_without_a_setpoint();
     http_mode_ignores_a_setpoint_it_does_not_take();
     http_mode_is_all_or_nothing();

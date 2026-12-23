@@ -120,6 +120,7 @@
       "beer_profile_switch_warning": "O controlador está atualmente no modo de perfil de cerveja, o que implica que está sendo gerenciado em outro lugar. Mudanças de modo aqui podem interromper o perfil de cerveja ou podem ser sobrescritas de volta para o modo de perfil na próxima sincronização.",
       "set_point_header": "Ponto de Ajuste",
       "set_point_invalid": "Informe o ponto de ajuste como um número com ponto decimal, por exemplo 20.5.",
+      "set_point_out_of_range": "Informe um ponto de ajuste de {min} a {max} °{unit}.",
       "set_mode": "Definir Modo",
       "update_failed": "Falha na atualização",
       "update_failed_msg": "Não foi possível conectar ao controlador ou a atualização foi rejeitada. Por favor, verifique as informações fornecidas e tente novamente.",

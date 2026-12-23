@@ -542,7 +542,8 @@ bool restHandler::send_status() {
             }
         }
 
-        // Fermentrack sends the text "None" if a profile has no setpoint, which SettingLoader ignores
+        // Fermentrack sends the text "None" if a profile has no setpoint, which SettingLoader ignores. It also
+        // ignores a temperature outside the limits, and logs a warning for that.
         if(doc["updated_setpoint"].is<const char *>()) {
             const temperature oldFridgeSetting = tempControl.cs.fridgeSetting;
             const temperature oldBeerSetting = tempControl.cs.beerSetting;

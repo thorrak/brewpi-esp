@@ -402,7 +402,7 @@ bool processUpdateModeJson(const JsonDocument& json, bool triggerUpstreamUpdate)
         char setpointText[16];
         if(!SettingLoader::settingText(setpoint, 1, setpointText, sizeof(setpointText)) ||
            !SettingLoader::parseSetpoint(setpointText, newTemp)) {
-            Log.warning("Settings update error, [setpoint] is not a temperature.\r\n");
+            Log.warning("Settings update error, [setpoint] is not a temperature that can be set.\r\n");
             return false;
         }
     }

@@ -30,6 +30,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <thorlog.h>
 
 /**
  * \brief Get the text of a setting that may be sent as a JSON number or as a string
@@ -260,24 +261,43 @@ void SettingLoader::processSettingKeypair(JsonPair kv) {
   }
 }
 
+// The lowest and highest setpoint that can be used. 23 F and 113 F convert to exactly these values.
+static constexpr temperature lowestSetpoint = -5 * TEMP_FIXED_POINT_SCALE + C_OFFSET;  // -5 C
+static constexpr temperature highestSetpoint = 45 * TEMP_FIXED_POINT_SCALE + C_OFFSET; // 45 C
+
 /**
  * \brief Read a beer or fridge setpoint sent by a client
  *
  * Every setpoint from serial, HTTP and the upstream server comes through here,
- * so limits on what may be set belong here.
+ * so this is where the limits are checked. One outside them is most likely a
+ * typing error or in the wrong unit, so it is refused and not moved to the
+ * nearest limit.
+ *
+ * tempSettingMin and tempSettingMax are not used for this. They limit what the
+ * controller asks of the fridge, and their defaults would refuse a cold crash.
  *
  * \param text - The temperature, in the configured unit unless it names one
  * \param setpoint - Set to the temperature, or left alone if it is refused
- * \return Whether the setpoint can be used
+ * \return Whether the setpoint can be used: a temperature from -5 to 45 C (23 to 113 F)
  */
 bool SettingLoader::parseSetpoint(const char *text, temperature &setpoint) {
-  return parseTemp(text, setpoint);
+  temperature requested;
+  if (!parseTemp(text, requested))
+    return false;
+
+  if (requested < lowestSetpoint || requested > highestSetpoint) {
+    Log.warning("Setpoint \"%s\" ignored, it is outside -5 to 45 C (23 to 113 F).\r\n", text);
+    return false;
+  }
+
+  setpoint = requested;
+  return true;
 }
 
 /**
  * Set the target beer temperature
  * @param val - New temp value
- * @return false if it is not a temperature, in which case nothing changes
+ * @return false if it is not a setpoint that can be used, in which case nothing changes
  */
 bool SettingLoader::setBeerSetting(const char *val) {
   temperature newTemp;
@@ -305,7 +325,7 @@ bool SettingLoader::setBeerSetting(const char *val) {
 /**
  * Set the target fridge temperature
  * @param val - New temp value
- * @return false if it is not a temperature, in which case nothing changes
+ * @return false if it is not a setpoint that can be used, in which case nothing changes
  */
 bool SettingLoader::setFridgeSetting(const char *val) {
   temperature newTemp;

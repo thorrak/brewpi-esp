@@ -10,7 +10,7 @@ jest.mock('@headlessui/vue', () => require('../helpers/plainHeadlessUi'));
 jest.mock('vue-loading-overlay', () => ({ useLoading: () => ({ show: () => ({ hide() {} }) }) }));
 
 const reply = (status, body) => ({ status, json: async () => body });
-const message = key => i18n.global.t(`dashboard.mode_change.${key}`);
+const message = (key, values = {}) => i18n.global.t(`dashboard.mode_change.${key}`, values);
 
 describe('changing the control mode from the dashboard', () => {
     const originalFetch = global.fetch;
@@ -18,8 +18,9 @@ describe('changing the control mode from the dashboard', () => {
     let app, root, store, controller, putReply;
 
     // What the controller reports. The set points are only listed under "temp" while their probe is connected.
-    function controllerIn(mode, { beerSet = 0, fridgeSet = 0, connected = true } = {}) {
+    function controllerIn(mode, { beerSet = 0, fridgeSet = 0, connected = true, unit = 'C' } = {}) {
         controller = JSON.parse(JSON.stringify(fixture));
+        controller.cc.tempFormat = unit;
         Object.assign(controller.cs, { mode, beerSet, fridgeSet });
         delete controller.temp.FridgeSet;
         if (connected) Object.assign(controller.temp, { BeerSet: beerSet, FridgeSet: fridgeSet, BeerTemp: 19 });
@@ -159,6 +160,42 @@ describe('changing the control mode from the dashboard', () => {
         await type(setPoint(), entry);
         await submit(form());
         expect(sent()).toEqual([['/api/mode/', { newMode: 'b', setPoint: value }]]);
+    });
+
+    it.each([
+        ['C', 'b', '-5'], ['C', 'f', '45'], ['C', 'b', '0.5'],  // A cold crash is well inside
+        ['F', 'b', '23'], ['F', 'f', '113'], ['F', 'b', '33'],
+    ])('sends a set point within the limits in %s: mode %s, %s', async (unit, chosen, entry) => {
+        controllerIn('o', { unit });
+        await openForm();
+        await choose(mode(), chosen);
+        await type(setPoint(), entry);
+        await submit(form());
+        expect(sent()).toEqual([['/api/mode/', { newMode: chosen, setPoint: Number(entry) }]]);
+    });
+
+    it.each([
+        ['C', 'b', '-5.1'], ['C', 'f', '45.1'], ['C', 'b', '68'],  // 68 was meant in Fahrenheit
+        ['F', 'b', '22.9'], ['F', 'f', '113.1'], ['F', 'b', '20'],
+    ])('names the limits and sends nothing for a set point outside them in %s: mode %s, %s', async (unit, chosen, entry) => {
+        controllerIn('o', { unit });
+        await openForm();
+        await choose(mode(), chosen);
+        await type(setPoint(), entry);
+        await submit(form());
+        expect(sent()).toEqual([]);
+        expect(setPoint().value).toBe(entry);
+        const limits = unit === 'F' ? { min: 23, max: 113, unit } : { min: -5, max: 45, unit };
+        expect(textOf(form())).toContain(message('set_point_out_of_range', limits));
+        expect(textOf(form())).toContain(unit === 'F' ? '23 to 113 °F' : '-5 to 45 °C');
+    });
+
+    it('has the message about the limits in every language', () => {
+        for (const locale of i18n.global.availableLocales) {
+            const text = i18n.global.t('dashboard.mode_change.set_point_out_of_range', { min: 23, max: 113, unit: 'F' }, { locale });
+            expect(i18n.global.te('dashboard.mode_change.set_point_out_of_range', locale)).toBe(true);
+            expect(text).toMatch(/\b23\b.*\b113 °F/);
+        }
     });
 
     it.each([

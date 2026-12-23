@@ -646,14 +646,36 @@ static void test_bad_setpoint_is_left_alone() {
                     reply.body = std::string(R"({"success":true,"has_messages":false,"updated_setpoint":")") + setpoint + "\"}";
                 return reply;
             };
+            Log.warnings = 0;
             run_for(60);
             assert(tempControl.cs.beerSetting == tempFrom("65.00 F"));
             assert(tempControl.cs.fridgeSetting == tempFrom("65.00 F"));
+            assert(Log.warnings == 0); // "None" is normal, and comes with every reply
+        }
+}
+
+// The mode that came with it still applies.
+static void test_setpoint_outside_the_limits_is_logged_and_left_alone() {
+    for (const char* setpoint : {"22.90 F", "113.10 F", "-5.10 C", "45.10 C", "20", "99999.00 F"}) // Fahrenheit without a unit
+        for (char mode : {char(Modes::beerProfile), char(Modes::beerConstant), char(Modes::fridgeConstant)}) {
+            Fermentrack server;
+            boot(server);
+            tempControl.cc.tempFormat = 'F';
+            tempControl.cs.mode = Modes::off;
+            tempControl.cs.beerSetting = tempControl.cs.fridgeSetting = tempFrom("65.00 F");
+            server.mode = std::string(1, mode);
+            server.setpoint = setpoint;
+            Log.warnings = 0;
+            run_for(60);
+            assert(tempControl.cs.mode == mode);
+            assert(tempControl.cs.beerSetting == tempFrom("65.00 F"));
+            assert(tempControl.cs.fridgeSetting == tempFrom("65.00 F"));
+            assert(Log.warnings > 0 && Log.warnings == count("PUT", "/status/")); // One for each reply
         }
 }
 
 static void test_good_setpoints_are_applied() {
-    for (const char* setpoint : {"68.00 F", "20.00 C", "-1.5 C", "68.5"}) {
+    for (const char* setpoint : {"68.00 F", "20.00 C", "-1.5 C", "20.5", "23.00 F", "113.00 F", "-5.00 C", "45.00 C"}) {
         Fermentrack server;
         boot(server);
         tempControl.cs.mode = Modes::beerConstant;
@@ -748,6 +770,7 @@ int main(int argc, char** argv) {
         TEST(test_bad_constants_are_left_alone),
         TEST(test_numbers_may_be_text),
         TEST(test_bad_setpoint_is_left_alone),
+        TEST(test_setpoint_outside_the_limits_is_logged_and_left_alone),
         TEST(test_good_setpoints_are_applied),
         TEST(test_padded_setpoints_are_applied),
         TEST(test_bad_devices_are_skipped),

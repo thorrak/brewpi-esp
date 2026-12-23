@@ -126,6 +126,7 @@
       "beer_profile_switch_warning":"Controller is currently in beer profile mode, which implies that it is being managed elsewhere. Mode changes here may interrupt the beer profile, or may be overwritten back to beer profile mode on next sync.",
       "set_point_header":"Set Point",
       "set_point_invalid":"Enter the set point as a number, for example 65.5.",
+      "set_point_out_of_range":"Enter a set point from {min} to {max} °{unit}.",
       "set_mode":"Set Mode",
       "update_failed":"Update Failed",
       "update_failed_msg":"Unable to connect to the controller or the update was rejected. Please check the information provided and reattempt to update.",

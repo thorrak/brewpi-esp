@@ -210,10 +210,16 @@ function takesSetPoint(mode) {
   return mode === 'b' || mode === 'f';
 }
 
-// Returns the message to show for a set point that must not be sent, or "" if it is fine. A minimum and maximum
-// would be checked here, against the units in temp_format.
+// The set points that the controller accepts, for each unit. It refuses the same ones in SettingLoader.cpp.
+const SET_POINT_LIMITS = { C: { min: -5, max: 45 }, F: { min: 23, max: 113 } };
+
+// Returns the message to show for a set point that must not be sent, or "" if it is fine. While the unit is not
+// known, the limits are left to the controller.
 function setPointProblem(entered) {
   if (entered === '' || !Number.isFinite(Number(entered))) return i18n.global.t('dashboard.mode_change.set_point_invalid');
+  const limits = SET_POINT_LIMITS[temp_format.value];
+  if (limits && (Number(entered) < limits.min || Number(entered) > limits.max))
+    return i18n.global.t('dashboard.mode_change.set_point_out_of_range', { ...limits, unit: temp_format.value });
   return "";
 }
 

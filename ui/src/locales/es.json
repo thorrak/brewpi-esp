@@ -120,6 +120,7 @@
       "beer_profile_switch_warning": "El controlador está actualmente en modo de perfil de cerveza, lo que indica que se está gestionando desde otro lugar. Los cambios de modo aquí pueden interrumpir el perfil de cerveza o pueden sobrescribirse y volver al modo de perfil de cerveza en la próxima sincronización.",
       "set_point_header": "Consigna",
       "set_point_invalid": "Introduzca la consigna como un número con punto decimal, por ejemplo 20.5.",
+      "set_point_out_of_range": "Introduzca una consigna de {min} a {max} °{unit}.",
       "set_mode": "Establecer Modo",
       "update_failed": "Actualización Fallida",
       "update_failed_msg": "No se pudo conectar al controlador o la actualización fue rechazada. Por favor, verifique la información proporcionada y vuelva a intentar actualizar.",
