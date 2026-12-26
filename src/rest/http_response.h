@@ -24,12 +24,14 @@ public:
     const char *c_str() const { return buffer ? buffer : ""; }
     size_t size() const { return length; }
     bool dropped() const { return was_dropped; }
+    bool chunked() const { return is_chunked; }
+    void set_chunked() { is_chunked = true; }
 
     void clear() {
         free(buffer);
         buffer = nullptr;
         capacity = length = 0;
-        was_dropped = false;
+        was_dropped = is_chunked = false;
     }
 
     /**
@@ -55,6 +57,7 @@ private:
     size_t capacity = 0;    // Not counting the terminator
     size_t length = 0;
     bool was_dropped = false;
+    bool is_chunked = false;
 
     bool reserve(size_t needed, int64_t expected) {
         if (needed <= capacity)

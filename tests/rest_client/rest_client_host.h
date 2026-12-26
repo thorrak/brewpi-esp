@@ -89,7 +89,6 @@ struct esp_http_client {
     std::string url, body;
     int status = 0;
     int64_t content_length = -1;
-    bool chunked = false;
     bool complete = false;
 };
 
@@ -103,7 +102,7 @@ void* resize(void* block, size_t size) {
 }
 
 esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t* config) {
-    auto* client = new esp_http_client{*config, config->url, "", 0, -1, false, false};
+    auto* client = new esp_http_client{*config, config->url, "", 0, -1, false};
     return client;
 }
 esp_err_t esp_http_client_set_header(esp_http_client_handle_t, const char*, const char*) { return ESP_OK; }
@@ -113,7 +112,6 @@ esp_err_t esp_http_client_set_post_field(esp_http_client_handle_t client, const 
 }
 int esp_http_client_get_status_code(esp_http_client_handle_t client) { return client->status; }
 int64_t esp_http_client_get_content_length(esp_http_client_handle_t client) { return client->content_length; }
-bool esp_http_client_is_chunked_response(esp_http_client_handle_t client) { return client->chunked; }
 bool esp_http_client_is_complete_data_received(esp_http_client_handle_t client) { return client->complete; }
 esp_err_t esp_http_client_cleanup(esp_http_client_handle_t client) { delete client; return ESP_OK; }
 
@@ -127,20 +125,24 @@ esp_err_t esp_http_client_perform(esp_http_client_handle_t client) {
     if (!reply.answered) return ESP_ERR_HTTP_CONNECT;
 
     auto dispatch = [&](esp_http_client_event_id_t id, const char* data, size_t length) {
-        esp_http_client_event_t event = {id, client, const_cast<char*>(data), int(length), client->config.user_data};
+        esp_http_client_event_t event = {id, client, const_cast<char*>(data), int(length), client->config.user_data, nullptr, nullptr};
+        client->config.event_handler(&event);
+    };
+    auto header = [&](const char* key, const char* value) {
+        esp_http_client_event_t event = {HTTP_EVENT_ON_HEADER, client, nullptr, 0, client->config.user_data,
+                                         const_cast<char*>(key), const_cast<char*>(value)};
         client->config.event_handler(&event);
     };
     dispatch(HTTP_EVENT_HEADERS_SENT, nullptr, 0);
     client->status = reply.status;
-    client->chunked = reply.framing == Reply::Chunked;
+    header("Content-Type", "application/json");
+    if (reply.framing == Reply::Chunked) header("transfer-encoding", "chunked");
     client->content_length = reply.framing == Reply::ContentLength ? int64_t(reply.body.size()) : -1;
-    size_t end = std::min(reply.body.size(), reply.delivered);
-    // Without a length the library stops after the packet that held the headers.
-    if (reply.framing == Reply::UntilClose) end = std::min(end, size_t(400));
+    const size_t end = std::min(reply.body.size(), reply.delivered);
     for (size_t at = 0; at < end; at += 512)
         dispatch(HTTP_EVENT_ON_DATA, reply.body.data() + at, std::min(size_t(512), end - at));
-    if (reply.framing == Reply::UntilClose) return ESP_OK;
-    client->complete = end == reply.body.size();
+    // Without a length the library waits for the last chunk, which never comes.
+    client->complete = reply.framing != Reply::UntilClose && end == reply.body.size();
     if (!client->complete) return ESP_ERR_HTTP_INCOMPLETE_DATA;
     dispatch(HTTP_EVENT_ON_FINISH, nullptr, 0);
     return ESP_OK;

@@ -29,6 +29,9 @@ static esp_err_t http_event_handler(esp_http_client_event_t *evt) {
     HttpResponse *response = (HttpResponse *)evt->user_data;
     if (evt->event_id == HTTP_EVENT_HEADERS_SENT) {
         response->clear();  // A redirect sends a second request. Only the last reply counts.
+    } else if (evt->event_id == HTTP_EVENT_ON_HEADER) {
+        if (strcasecmp(evt->header_key, "Transfer-Encoding") == 0)
+            response->set_chunked();
     } else if (evt->event_id == HTTP_EVENT_ON_DATA) {
         response->append(evt->data, evt->data_len, esp_http_client_get_content_length(evt->client));
     }
@@ -36,15 +39,14 @@ static esp_err_t http_event_handler(esp_http_client_event_t *evt) {
 }
 
 /**
- * \brief Check that a reply was not cut off, as far as the server lets us
+ * \brief Check whether the end of the connection is the only sign that the reply is over
  *
- * A server can also end the reply by closing the connection. Then any reply looks complete. Those that matter are
- * JSON objects, which cannot be read without their end.
+ * The server then gave neither a length nor chunks. esp_http_client reads such a reply to its end, but takes it for a
+ * chunked one and reports ESP_ERR_HTTP_INCOMPLETE_DATA. Any such reply looks complete. Those that matter are JSON
+ * objects, which cannot be read without their end.
  */
-static bool is_complete(esp_http_client_handle_t client) {
-    if (!esp_http_client_is_chunked_response(client) && esp_http_client_get_content_length(client) < 0)
-        return true;
-    return esp_http_client_is_complete_data_received(client);
+static bool ends_with_connection(esp_http_client_handle_t client, const HttpResponse &response) {
+    return !response.chunked() && esp_http_client_get_content_length(client) < 0;
 }
 
 restHandler rest_handler; // Global data sender
@@ -234,14 +236,15 @@ sendResult restHandler::send_json_str(std::string &payload, const char *url, Htt
 
     esp_err_t err = esp_http_client_perform(client);
 
-    if (err == ESP_OK) {
+    if (err == ESP_OK || (err == ESP_ERR_HTTP_INCOMPLETE_DATA && ends_with_connection(client, response))) {
         server_replied = true;
         int status_code = esp_http_client_get_status_code(client);
 
         if (response.dropped()) {
             Log.error("send_json_str: No room for the reply, or it is over %d bytes\r\n", (int)HttpResponse::MAX_SIZE);
             result = sendResult::failure;
-        } else if (status_code != 204 && !is_complete(client)) {
+        } else if (status_code != 204 && !ends_with_connection(client, response) &&
+                   !esp_http_client_is_complete_data_received(client)) {
             Log.error("send_json_str: The reply was cut off\r\n");
             response.clear();
             result = sendResult::failure;
