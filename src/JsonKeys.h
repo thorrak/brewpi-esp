@@ -115,6 +115,10 @@ constexpr auto lightHeater = "lightAsHeater";
 constexpr auto rotaryHalfSteps = "rotaryHalfSteps";
 constexpr auto pidMax = "pidMax";
 constexpr auto tempFormat = "tempFormat";
+constexpr auto kpHeat = "KpHeat";
+constexpr auto kiHeat = "KiHeat";
+constexpr auto kdHeat = "KdHeat";
+constexpr auto pidMaxHeat = "pidMaxHeat";
 };
 
 
@@ -126,6 +130,7 @@ namespace ExtendedSettingsKeys {
 constexpr auto eepromReset = "confirmReset";
 constexpr auto invertTFT = "invertTFT";
 constexpr auto glycol = "glycol";
+constexpr auto glycolCoolingAlgorithm = "glycolCoolingAlgorithm";
 constexpr auto largeTFT = "largeTFT";
 constexpr auto resetScreenOnPin = "resetScreenOnPin";
 constexpr auto tiltGravSensor = "tiltGravSensor";
@@ -164,3 +169,10 @@ constexpr auto setpoint = "setPoint";
 }; // namespace ModeUpdateKeys
 
 
+/**
+ * \brief Strings used for JSON keys
+ * \see GlycolConfig
+ */
+namespace GlycolKeys {
+constexpr auto trigger_margin = "trigger_margin";
+}; // namespace GlycolKeys

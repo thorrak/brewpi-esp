@@ -21,6 +21,8 @@
 
 #include "Pins.h"
 #include <limits.h>
+#include <math.h>
+#include <algorithm>
 
 #include "TemperatureFormats.h"
 #include "TempControl.h"
@@ -31,6 +33,11 @@
 #include "EepromManager.h"
 #include "TempSensorDisconnected.h"
 #include "RotaryEncoder.h"
+#include "ChamberMode.h"
+#include "GlycolMode.h"
+#include <cmath>
+#include "GlycolLog.h"
+#include "WaterTest.h"
 
 TempControl tempControl;
 MinTimes minTimes;
@@ -41,9 +48,11 @@ extern ValueSensor<bool> defaultSensor;
 extern ValueActuator defaultActuator;
 extern DisconnectedTempSensor defaultTempSensor;
 
-// These sensors are switched out to implement multi-chamber.
-TempSensor* TempControl::beerSensor;
-TempSensor* TempControl::fridgeSensor;
+// Default-constructed with disconnected sensors so they are never null - we can potentially try to read them before TempControl::init() runs.
+static TempSensor defaultBeerTempSensor(TEMP_SENSOR_TYPE_BEER, &defaultTempSensor);
+static TempSensor defaultFridgeTempSensor(TEMP_SENSOR_TYPE_FRIDGE, &defaultTempSensor);
+TempSensor* TempControl::beerSensor = &defaultBeerTempSensor;
+TempSensor* TempControl::fridgeSensor = &defaultFridgeTempSensor;
 BasicTempSensor* TempControl::ambientSensor = &defaultTempSensor;
 temperature ambientTemp = TEMP_SENSOR_DISCONNECTED;  // Updated in the updateTemperatures() function to prevent reading from the sensor in an async web response
 
@@ -61,6 +70,11 @@ Sensor<bool>* TempControl::door = &defaultSensor;
 ControlConstants TempControl::cc;
 ControlSettings TempControl::cs;
 ControlVariables TempControl::cv;
+
+// Glycol mode
+GlycolConfig TempControl::glycolConfig;
+GlycolTuningStore TempControl::glycolTuning;
+GlycolRuntimeState TempControl::glycolRuntime;
 	
 	// State variables
 uint8_t TempControl::state;
@@ -79,9 +93,38 @@ uint16_t TempControl::waitTime;
 #endif
 
 
-#include <algorithm>
-using std::min;
-using std::max;
+
+
+namespace {
+
+bool isBeerMode(const ControlSettings& settings) {
+    return settings.mode == Modes::beerConstant || settings.mode == Modes::beerProfile;
+}
+
+bool useGlycolBeerMode(const ControlSettings& settings) {
+    return extendedSettings.glycol && isBeerMode(settings);
+}
+
+} // namespace
+
+ControlContext TempControl::makeControlContext() {
+    return ControlContext{
+        cc,
+        cs,
+        cv,
+        minTimes,
+        beerSensor,
+        fridgeSensor,
+        heater,
+        cooler,
+        light,
+        state,
+        lastIdleTime,
+        lastHeatTime,
+        lastCoolTime,
+        waitTime,
+    };
+}
 
 
 /**
@@ -95,19 +138,14 @@ void TempControl::init(){
 
 	cameraLight.setActive(false);
 
-	// this is for cases where the device manager hasn't configured beer/fridge sensor.	
-	if (beerSensor==NULL) {
-		beerSensor = new TempSensor(TEMP_SENSOR_TYPE_BEER, &defaultTempSensor);
-		beerSensor->init();
-	}
-		
-	if (fridgeSensor==NULL) {
-		fridgeSensor = new TempSensor(TEMP_SENSOR_TYPE_FRIDGE, &defaultTempSensor);
-		fridgeSensor->init();
-	}
+	// Initialize beer/fridge sensors (they start with defaults, DeviceManager may reconfigure them)
+	beerSensor->init();
+	fridgeSensor->init();
 	
 	updateTemperatures();
 	reset();
+
+	loadGlycolParams();
 
 	// Do not allow heating/cooling directly after reset.
 	// A failing script + CRON + Arduino uno (which resets on serial connect) could damage the compressor
@@ -169,245 +207,150 @@ void TempControl::updateTemperatures(){
 }
 
 void TempControl::updatePID(){
-	static unsigned char integralUpdateCounter = 0;
-	if(tempControl.modeIsBeer()){
-		if(cs.beerSetting == INVALID_TEMP){
-			// beer setting is not updated yet
-			// set fridge to unknown too
-			cs.fridgeSetting = INVALID_TEMP;
-			return;
-		}
+    if (WaterTest::controlOwned()) return;
+    static unsigned char integralUpdateCounter = 0;
+    if(isBeerMode(cs)){
+        if(cs.beerSetting == INVALID_TEMP){
+            // beer setting is not updated yet
+            // set fridge to unknown too
+            cs.fridgeSetting = INVALID_TEMP;
+            return;
+        }
 
-		// If either sensor is not connected, although the reads should still work (since we're reading from filters) we probably
-		// don't want them.
-		if(!beerSensor->isConnected() || !fridgeSensor->isConnected()) {
-			// The question here is if we should reset the PID (or decrement some kind of counter to reset the PID) 
-			return;
-		}
-		
-		// fridge setting is calculated with PID algorithm. Beer temperature error is input to PID
-		cv.beerDiff =  cs.beerSetting - beerSensor->readSlowFiltered();
-		cv.beerSlope = beerSensor->readSlope();
-		temperature fridgeFastFiltered = fridgeSensor->readFastFiltered();
-			
-		if(integralUpdateCounter++ == 60){
-			integralUpdateCounter = 0;
-			
-			temperature integratorUpdate = cv.beerDiff;
-			
-			// Only update integrator in IDLE, because thats when the fridge temp has reached the fridge setting.
-			// If the beer temp is still not correct, the fridge setting is too low/high and integrator action is needed.
-			if(state != IDLE){
-				integratorUpdate = 0;
-			}
-			else if(abs(integratorUpdate) < cc.iMaxError){
-				// difference is smaller than iMaxError				
-				// check additional conditions to see if integrator should be active to prevent windup
-				bool updateSign = (integratorUpdate > 0); // 1 = positive, 0 = negative
-				bool integratorSign = (cv.diffIntegral > 0);		
-				
-				if(updateSign == integratorSign){
-					// beerDiff and integrator have same sign. Integrator would be increased.
-					
-					// If actuator is already at max increasing actuator will only cause integrator windup.
-					integratorUpdate = (cs.fridgeSetting >= cc.tempSettingMax) ? 0 : integratorUpdate;
-					integratorUpdate = (cs.fridgeSetting <= cc.tempSettingMin) ? 0 : integratorUpdate;
-					integratorUpdate = ((cs.fridgeSetting - cs.beerSetting) >= cc.pidMax) ? 0 : integratorUpdate;
-					integratorUpdate = ((cs.beerSetting - cs.fridgeSetting) >= cc.pidMax) ? 0 : integratorUpdate;
-										
-					// cooling and fridge temp is more than 2 degrees from setting, actuator is saturated.
-					integratorUpdate = (!updateSign && (fridgeFastFiltered > (cs.fridgeSetting +1024))) ? 0 : integratorUpdate;
-					
-					// heating and fridge temp is more than 2 degrees from setting, actuator is saturated.
-					integratorUpdate = (updateSign && (fridgeFastFiltered < (cs.fridgeSetting -1024))) ? 0 : integratorUpdate;
-				}
-				else{
-					// integrator action is decreased. Decrease faster than increase.
-					integratorUpdate = integratorUpdate*2;
-				}	
-			}
-			else{
-				// decrease integral by 1/8 when far from the end value to reset the integrator
-				integratorUpdate = -(cv.diffIntegral >> 3);		
-			}
-			cv.diffIntegral = cv.diffIntegral + integratorUpdate;
-		}			
-		
-		// calculate PID parts. Use long_temperature to prevent overflow
-		cv.p = multiplyFactorTemperatureDiff(cc.Kp, cv.beerDiff);
-		cv.i = multiplyFactorTemperatureDiffLong(cc.Ki, cv.diffIntegral);
-		cv.d = multiplyFactorTemperatureDiff(cc.Kd, cv.beerSlope);
-		long_temperature newFridgeSetting = cs.beerSetting;
-		newFridgeSetting += cv.p;
-		newFridgeSetting += cv.i;
-		newFridgeSetting += cv.d;
-		
-		// constrain to tempSettingMin or beerSetting - pidMax, whichever is lower.
-		temperature lowerBound = (cs.beerSetting <= cc.tempSettingMin + cc.pidMax) ? cc.tempSettingMin : cs.beerSetting - cc.pidMax;
-		// constrain to tempSettingMax or beerSetting + pidMax, whichever is higher.
-		temperature upperBound = (cs.beerSetting >= cc.tempSettingMax - cc.pidMax) ? cc.tempSettingMax : cs.beerSetting + cc.pidMax;
-		
-		cs.fridgeSetting = std::max(lowerBound, std::min(constrainTemp16(newFridgeSetting), upperBound));
-	}
-	else if(cs.mode == Modes::fridgeConstant){
-		// FridgeTemperature is set manually, use INVALID_TEMP to indicate beer temp is not active
-		cs.beerSetting = INVALID_TEMP;
-	}
+        // Allow PID to continue using cached filter values for up to 60 seconds during temporary disconnections.
+        // The filters retain their last valid values, providing resilience against brief sensor dropouts.
+        // After 60 failed reads (~60 seconds), the cached data is too stale to be reliable.
+        if(beerSensor->getFailedReadCount() > 60 ||
+           (useGlycolBeerMode(cs) && beerSensor->readRawCached() == INVALID_TEMP)) {
+            return;
+        }
+
+        // fridgeSensor is required for compressor-based cooling - In glycol mode, only the beer sensor is required
+        if(!extendedSettings.glycol && fridgeSensor->getFailedReadCount() > 60) {
+            return;
+        }
+
+        // In compressor cooling, fridge setting is calculated with PID algorithm. Beer temperature error is input to PID
+        // In glycol chilling, still calculate beer temperature error and slope - used by both modes
+        cv.beerDiff =  cs.beerSetting - beerSensor->readSlowFiltered();
+        cv.beerSlope = beerSensor->readSlope();
+
+        ControlContext controlCtx = makeControlContext();
+
+        if(useGlycolBeerMode(cs)) {
+            // ===== GLYCOL MODE =====
+            // Cooling uses the selected beer-only controller; heating is beer-only time-proportional PID.
+
+            // Set fridgeSetting to INVALID_TEMP since it's not used in glycol mode
+            cs.fridgeSetting = INVALID_TEMP;
+
+            GlycolMode::Context glycolCtx(controlCtx, glycolConfig, glycolRuntime, extendedSettings.glycolCoolingAlgorithm);
+            GlycolMode::updateHeatingPID(glycolCtx, integralUpdateCounter);
+
+        } else {
+            ChamberMode::Context chamberCtx(controlCtx, doPosPeakDetect, doNegPeakDetect);
+            ChamberMode::updatePID(chamberCtx, integralUpdateCounter);
+        }
+    }
+    else if(cs.mode == Modes::fridgeConstant){
+        // FridgeTemperature is set manually, use INVALID_TEMP to indicate beer temp is not active
+        cs.beerSetting = INVALID_TEMP;
+    }
+}
+
+// Discard interrupted cycles, but preserve the actual output-off times so a
+// reconnect or mode change cannot bypass actuator protection.
+void TempControl::resetGlycolControl() {
+    ControlContext controlCtx = makeControlContext();
+    GlycolMode::Context glycolCtx(controlCtx, glycolConfig, glycolRuntime, extendedSettings.glycolCoolingAlgorithm);
+    GlycolMode::suspend(glycolCtx);
+    // A mode transition into/out of manual test mode cannot rely on
+    // updateOutputs(), which normally bypasses commands in that mode.
+    // Apply the OFF edge now so the retained timing is the real command edge.
+    cooler->setActive(false);
+    heater->setActive(false);
+    if (cc.lightAsHeater) light->setActive(false);
+    fan->setActive(false);
+    if (cs.mode == Modes::test) {
+        // Manual commands bypass the cooling cores, including OFF commands
+        // immediately before this handoff. Start conservative protection
+        // intervals for both directions without discarding learned values.
+        const double now = glycolRuntime.clock_elapsed_ms / 1000.0;
+        glycolRuntime.cooling.externalOff(now);
+        glycolRuntime.cooling_output = glycolRuntime.cooling.output();
+        glycolRuntime.last_pump_active_s = glycolRuntime.last_heater_active_s = now;
+        glycolRuntime.t_pump_off = ticks.millis();
+        lastCoolTime = lastHeatTime = ticks.seconds();
+    }
+#ifdef ENABLE_GLYCOL_LOGGING
+    glycolLog.logTransition(glycolRuntime, beerSensor->readRawCached(), cs.beerSetting);
+#endif
+    cv.p = cv.i = cv.d = 0;
+    cv.diffIntegral = 0;
+    waitTime = 0;
+    reset();
 }
 
 void TempControl::updateState(){
-	//update state
-	bool stayIdle = false;
-	bool newDoorOpen = door->sense();
-		
-	if(newDoorOpen!=doorOpen) {
-		doorOpen = newDoorOpen;
-		char annotation[64];
-		snprintf(annotation, sizeof(annotation), "Fridge door %s", doorOpen ? "opened" : "closed");
-		piLink.printTemperatures(0, annotation);
-	}
+    if (WaterTest::controlOwned()) {
+        state = cooler->isActive() ? COOLING : STATE_OFF;
+        return;
+    }
+    //update state
+    bool stayIdle = false;
+    bool newDoorOpen = door->sense();
 
-	if(cs.mode == Modes::off){
-		state = STATE_OFF;
-		stayIdle = true;
-	} else if( cs.fridgeSetting == INVALID_TEMP || !fridgeSensor->isConnected() || (!beerSensor->isConnected() && tempControl.modeIsBeer())){
-        // stay idle when one of the required sensors is disconnected, or the fridge setting is INVALID_TEMP
-        // Of note - setting the mode to Modes::off also sets cs.fridgeSetting to INVALID_TEMP
-		state = IDLE;
-		stayIdle = true;
-	}
-	
-	uint16_t sinceIdle = timeSinceIdle();
-	uint16_t sinceCooling = timeSinceCooling();
-	uint16_t sinceHeating = timeSinceHeating();
-	temperature fridgeFast = fridgeSensor->readFastFiltered();
-	temperature beerFast = beerSensor->readFastFiltered();
-	ticks_seconds_t secs = ticks.seconds();
-	switch(state)
-	{
-		case IDLE:
-		case STATE_OFF:
-		case WAITING_TO_COOL:
-		case WAITING_TO_HEAT:
-		case WAITING_FOR_PEAK_DETECT:
-		{
-			lastIdleTime=secs;		
-			// set waitTime to zero. It will be set to the maximum required waitTime below when wait is in effect.
-			if(stayIdle){
-				break;
-			}
-			resetWaitTime();
-			if(fridgeFast > (cs.fridgeSetting+cc.idleRangeHigh) ){  // fridge temperature is too high			
-				tempControl.updateWaitTime(minTimes.MIN_SWITCH_TIME, sinceHeating);			
-				if(cs.mode==Modes::fridgeConstant){
-					tempControl.updateWaitTime(minTimes.MIN_COOL_OFF_TIME_FRIDGE_CONSTANT, sinceCooling);
-				}
-				else{
-					if(beerFast < (cs.beerSetting + 16) ){ // If beer is already under target, stay/go to idle. 1/2 sensor bit idle zone
-						state = IDLE; // beer is already colder than setting, stay in or go to idle
-						break;
-					}
-					tempControl.updateWaitTime(minTimes.MIN_COOL_OFF_TIME, sinceCooling);
-				}
-				if(tempControl.cooler != &defaultActuator){
-					if(getWaitTime() > 0){
-						state = WAITING_TO_COOL;
-					}
-					else{
-						state = COOLING;	
-					}
-				}
-			}
-			else if(fridgeFast < (cs.fridgeSetting+cc.idleRangeLow)){  // fridge temperature is too low
-				tempControl.updateWaitTime(minTimes.MIN_SWITCH_TIME, sinceCooling);
-				tempControl.updateWaitTime(minTimes.MIN_HEAT_OFF_TIME, sinceHeating);
-				if(cs.mode!=Modes::fridgeConstant){
-					if(beerFast > (cs.beerSetting - 16)){ // If beer is already over target, stay/go to idle. 1/2 sensor bit idle zone
-						state = IDLE;  // beer is already warmer than setting, stay in or go to idle
-						break;
-					}
-				}
-				if(tempControl.heater != &defaultActuator || (cc.lightAsHeater && (tempControl.light != &defaultActuator))){
-					if(getWaitTime() > 0){
-						state = WAITING_TO_HEAT;
-					}
-					else{
-						state = HEATING;
-					}
-				}
-			}
-			else{
-				state = IDLE; // within IDLE range, always go to IDLE
-				break;
-			}
-			if(state == HEATING || state == COOLING){	
-				if(doNegPeakDetect == true || doPosPeakDetect == true){
-					// If peak detect is not finished, but the fridge wants to switch to heat/cool
-					// Wait for peak detection and display 'Await peak detect' on display
-					state = WAITING_FOR_PEAK_DETECT;
-					break;
-				}
-			}
-		}			
-		break; 
-		case COOLING:
-		case COOLING_MIN_TIME:
-		{
-			doNegPeakDetect=true;
-			lastCoolTime = secs;
-			updateEstimatedPeak(cc.maxCoolTimeForEstimate, cs.coolEstimator, sinceIdle);
-			state = COOLING; // set to cooling here, so the display of COOLING/COOLING_MIN_TIME is correct
-			
-			// stop cooling when estimated fridge temp peak lands on target or if beer is already too cold (1/2 sensor bit idle zone)
-			if(cv.estimatedPeak <= cs.fridgeSetting || (cs.mode != Modes::fridgeConstant && beerFast < (cs.beerSetting - 16))){
-				if(sinceIdle > minTimes.MIN_COOL_ON_TIME){
-					cv.negPeakEstimate = cv.estimatedPeak; // remember estimated peak when I switch to IDLE, to adjust estimator later
-					state=IDLE;
-					break;
-				}
-				else{
-					state = COOLING_MIN_TIME;
-					break;
-				}				
-			}
-		}
-		break;
-		case HEATING:
-		case HEATING_MIN_TIME:
-		{
-			doPosPeakDetect=true;
-			lastHeatTime=secs;
-			updateEstimatedPeak(cc.maxHeatTimeForEstimate, cs.heatEstimator, sinceIdle);
-			state = HEATING; // reset to heating here, so the display of HEATING/HEATING_MIN_TIME is correct
-			
-			// stop heating when estimated fridge temp peak lands on target or if beer is already too warm (1/2 sensor bit idle zone)
-			if(cv.estimatedPeak >= cs.fridgeSetting || (cs.mode != Modes::fridgeConstant && beerFast > (cs.beerSetting + 16))){
-				if(sinceIdle > minTimes.MIN_HEAT_ON_TIME){
-					cv.posPeakEstimate=cv.estimatedPeak; // remember estimated peak when I switch to IDLE, to adjust estimator later
-					state=IDLE;
-					break;
-				}
-				else{
-					state = HEATING_MIN_TIME;
-					break;
-				}
-			}
-		}
-		break;
-	}			
+    if(newDoorOpen!=doorOpen) {
+        doorOpen = newDoorOpen;
+        char annotation[64];
+        snprintf(annotation, sizeof(annotation), "Fridge door %s", doorOpen ? "opened" : "closed");
+        piLink.printTemperatures(0, annotation);
+    }
+
+    // Manual commands own the relays until an explicit mode transition. Test
+    // mode does not require temperature sensors or an automatic setpoint.
+    if (cs.mode == Modes::test) return;
+
+    if(cs.mode == Modes::off){
+        if (extendedSettings.glycol) resetGlycolControl();
+        state = STATE_OFF;
+        stayIdle = true;
+    } else {
+        // Check for invalid settings or disconnected sensors
+        // In glycol mode, fridge sensor is optional; in compressor mode it's required
+        bool fridgeRequired = !useGlycolBeerMode(cs);
+        bool fridgeInvalid = (fridgeRequired && (!fridgeSensor->isConnected() || cs.fridgeSetting == INVALID_TEMP));
+        bool beerInvalid = isBeerMode(cs) &&
+            (!beerSensor->isConnected() || cs.beerSetting == INVALID_TEMP ||
+             (useGlycolBeerMode(cs) && beerSensor->readRawCached() == INVALID_TEMP));
+
+        if(fridgeInvalid || beerInvalid) {
+            // Stay idle when a required sensor is disconnected or settings are invalid
+            if (extendedSettings.glycol) resetGlycolControl();
+            state = IDLE;
+            stayIdle = true;
+        }
+    }
+
+    ControlContext controlCtx = makeControlContext();
+
+    // ===== GLYCOL MODE STATE MACHINE =====
+    // Uses selectable cooling (see docs/GLYCOL_COOLING.md)
+    if(useGlycolBeerMode(cs) && !stayIdle) {
+        GlycolMode::Context glycolCtx(controlCtx, glycolConfig, glycolRuntime, extendedSettings.glycolCoolingAlgorithm);
+        GlycolMode::updateState(glycolCtx);
+        // Glycol mode uses its own state machine - skip compressor mode logic
+        return;
+    }
+
+    ChamberMode::Context chamberCtx(controlCtx, doPosPeakDetect, doNegPeakDetect);
+    ChamberMode::updateState(chamberCtx, stayIdle);
 }
 
-void TempControl::updateEstimatedPeak(uint16_t timeLimit, temperature estimator, uint16_t sinceIdle)
-{
-	uint16_t activeTime = min(timeLimit, sinceIdle); // heat or cool time in seconds
-	temperature estimatedOvershoot = ((long_temperature) estimator * activeTime)/3600; // overshoot estimator is in overshoot per hour
-	if(stateIsCooling()){
-		estimatedOvershoot = -estimatedOvershoot; // when cooling subtract overshoot from fridge temperature
-	}
-	cv.estimatedPeak = fridgeSensor->readFastFiltered() + estimatedOvershoot;		
-}
+
 
 void TempControl::updateOutputs() {
+    if (WaterTest::controlOwned()) return;
 	if (cs.mode==Modes::test)
 		return;
 		
@@ -416,128 +359,38 @@ void TempControl::updateOutputs() {
 	bool cooling = stateIsCooling();
 	cooler->setActive(cooling);		
 	heater->setActive(!cc.lightAsHeater && heating);	
-	light->setActive(isDoorOpen() || (cc.lightAsHeater && heating) || cameraLightState.isActive());	
+	// A light assigned as the glycol heater must obey the same interlock.
+	bool lightActive = extendedSettings.glycol && cc.lightAsHeater
+		? heating
+		: isDoorOpen() || (cc.lightAsHeater && heating) || cameraLightState.isActive();
+	light->setActive(lightActive);
 	fan->setActive(heating || cooling);
+    if (extendedSettings.glycol && !cooler->isActive() && !heater->isActive() &&
+        !(cc.lightAsHeater && light->isActive())) {
+        glycolTuning.saveIfChanged(glycolRuntime.cooling, ticks.millis());
+    }
+#ifdef ENABLE_GLYCOL_LOGGING
+    if (extendedSettings.glycol) {
+        glycolLog.logTransition(glycolRuntime, beerSensor->readRawCached(), cs.beerSetting);
+    }
+#endif
 }
 
 
-void TempControl::detectPeaks(){  
-	//detect peaks in fridge temperature to tune overshoot estimators
-	LOG_ID_TYPE detected = 0;
-	temperature peak, estimate, error, oldEstimator, newEstimator;
-	
-	if(doPosPeakDetect && !stateIsHeating()){
-		peak = fridgeSensor->detectPosPeak();
-		estimate = cv.posPeakEstimate;
-		error = peak-estimate;
-		oldEstimator = cs.heatEstimator;
-		if(peak != INVALID_TEMP){
-			// positive peak detected
-			if(error > cc.heatingTargetUpper){
-				// Peak temperature was higher than the estimate.
-				// Overshoot was higher than expected
-				// Increase estimator to increase the estimated overshoot
-				increaseEstimator(&(cs.heatEstimator), error);
-			}
-			if(error < cc.heatingTargetLower){
-				// Peak temperature was lower than the estimate.
-				// Overshoot was lower than expected
-				// Decrease estimator to decrease the estimated overshoot
-				decreaseEstimator(&(cs.heatEstimator), error);
-			}
-			detected = INFO_POSITIVE_PEAK;
-		}
-		else if(timeSinceHeating() > minTimes.HEAT_PEAK_DETECT_TIME){
-			if(fridgeSensor->readFastFiltered() < (cv.posPeakEstimate+cc.heatingTargetLower)){
-				// Idle period almost reaches maximum allowed time for peak detection
-				// This is the heat, then drift up too slow (but in the right direction).
-				// estimator is too high
-				peak=fridgeSensor->readFastFiltered();
-				decreaseEstimator(&(cs.heatEstimator), error);			
-				detected = INFO_POSITIVE_DRIFT;
-			}
-			else{
-				// maximum time for peak estimation reached
-				doPosPeakDetect = false;	
-			}
-		}
-		if(detected){
-			newEstimator = cs.heatEstimator;	
-			cv.posPeak = peak;
-			doPosPeakDetect = false;
-		}
-	}			
-	else if(doNegPeakDetect && !stateIsCooling()){
-		peak = fridgeSensor->detectNegPeak();
-		estimate = cv.negPeakEstimate;
-		error = peak-estimate;
-		oldEstimator = cs.coolEstimator;
-		if(peak != INVALID_TEMP){
-			// negative peak detected
-			if(error < cc.coolingTargetLower){
-				// Peak temperature was lower than the estimate.
-				// Overshoot was higher than expected
-				// Increase estimator to increase the estimated overshoot
-				increaseEstimator(&(cs.coolEstimator), error);
-			}
-			if(error > cc.coolingTargetUpper){
-				// Peak temperature was higher than the estimate.
-				// Overshoot was lower than expected
-				// Decrease estimator to decrease the estimated overshoot
-				decreaseEstimator(&(cs.coolEstimator), error);
-
-			}
-			detected = INFO_NEGATIVE_PEAK;
-		}
-		else if(timeSinceCooling() > minTimes.COOL_PEAK_DETECT_TIME){
-			if(fridgeSensor->readFastFiltered() > (cv.negPeakEstimate+cc.coolingTargetUpper)){
-				// Idle period almost reaches maximum allowed time for peak detection
-				// This is the cooling, then drift down too slow (but in the right direction).
-				// estimator is too high
-				peak = fridgeSensor->readFastFiltered();
-				decreaseEstimator(&(cs.coolEstimator), error);
-				detected = INFO_NEGATIVE_DRIFT;
-			}
-			else{
-				// maximum time for peak estimation reached
-				doNegPeakDetect=false;
-			}
-		}
-		if(detected){
-			newEstimator = cs.coolEstimator;
-			cv.negPeak = peak;
-			doNegPeakDetect=false;
-		}
-	}
-	if(detected){
-		// send out log message for type of peak detected
-		logInfoTempTempFixedFixed(detected, peak, estimate, oldEstimator, newEstimator);
-	}
-}
-
-/**
- * Increase the estimator value.
- *
- * Increase estimator at least 20%, max 50%s
- */
-void TempControl::increaseEstimator(temperature * estimator, temperature error){
-	temperature factor = 614 + constrainTemp((temperature) abs(error)>>5, 0, 154); // 1.2 + 3.1% of error, limit between 1.2 and 1.5
-	*estimator = multiplyFactorTemperatureDiff(factor, *estimator);
-	if(*estimator < 25){
-		*estimator = intToTempDiff(5)/100; // make estimator at least 0.05
-	}
-	TempControl::storeSettings();
-}
-
-/**
- * Decrease the esimator value.
- *
- * Decrease estimator at least 16.7% (1/1.2), max 33.3% (1/1.5)
- */
-void TempControl::decreaseEstimator(temperature * estimator, temperature error){
-	temperature factor = 426 - constrainTemp((temperature) abs(error)>>5, 0, 85); // 0.833 - 3.1% of error, limit between 0.667 and 0.833
-	*estimator = multiplyFactorTemperatureDiff(factor, *estimator);
-	TempControl::storeSettings();
+void TempControl::detectPeaks(){
+    if (WaterTest::controlOwned()) return;
+    // Peak detection auto-tuning is designed for compressor mode
+    // In glycol mode, use overshoot prediction instead
+    if(extendedSettings.glycol) {
+        return;
+    }
+    ControlContext controlCtx = makeControlContext();
+    ChamberMode::Context chamberCtx(controlCtx, doPosPeakDetect, doNegPeakDetect);
+    // Mode controllers own their learning algorithms; TempControl owns
+    // persistence and performs it only when learned settings actually change.
+    if (ChamberMode::detectPeaks(chamberCtx)) {
+        storeSettings();
+    }
 }
 
 /**
@@ -596,6 +449,7 @@ void TempControl::loadConstants(){
  * The update functions only write to EEPROM if the value has changed
  */
 void TempControl::storeSettings(){
+	if (WaterTest::controlOwned()) return;
 	cs.storeToFilesystem();
 	storedBeerSetting = cs.beerSetting;
 }
@@ -644,8 +498,20 @@ void TempControl::initFilters()
  */
 void TempControl::setMode(char newMode, bool force){
 	logDebug("TempControl::setMode from %c to %c", cs.mode, newMode);
-	
-	if(newMode != cs.mode || state == WAITING_TO_HEAT || state == WAITING_TO_COOL || state == WAITING_FOR_PEAK_DETECT){
+
+	// In glycol mode, fridge constant doesn't make sense - redirect to beer constant
+	if(extendedSettings.glycol && newMode == Modes::fridgeConstant) {
+		newMode = Modes::beerConstant;
+	}
+
+	// WAITING_TO_HEAT also represents a normal glycol PWM off slice. Repeated
+	// settings payloads must not restart that window when the mode is unchanged.
+	if(extendedSettings.glycol && newMode == cs.mode && !force) {
+		return;
+	}
+
+	if((extendedSettings.glycol && force) || newMode != cs.mode || state == WAITING_TO_HEAT || state == WAITING_TO_COOL || state == WAITING_FOR_PEAK_DETECT){
+		if (extendedSettings.glycol) resetGlycolControl();
 		state = IDLE;
 		force = true;
 	}
@@ -655,8 +521,39 @@ void TempControl::setMode(char newMode, bool force){
 			cs.beerSetting = INVALID_TEMP;
 			cs.fridgeSetting = INVALID_TEMP;
 		}
+		// Apply the OFF edge before a filesystem write can delay the command.
+		if (extendedSettings.glycol) updateOutputs();
 		TempControl::storeSettings();
 	}
+}
+
+void TempControl::resumeAfterWaterTest(const ControlSettings& saved) {
+    // Keep learned tuning while clearing measurements and starting fresh relay
+    // protection intervals at the handoff.
+    const auto tuning = glycolRuntime.cooling.tuning();
+    cooler->setActive(false);
+    heater->setActive(false);
+    light->setActive(false);
+    fan->setActive(false);
+    cs = saved;
+    state = STATE_OFF;
+    cv.p = cv.i = cv.d = 0;
+    cv.diffIntegral = 0;
+    waitTime = 0;
+    reset();
+    glycolRuntime.reset();
+    const uint32_t nowMs = ticks.millis();
+    glycolRuntime.clock_initialized = true;
+    glycolRuntime.clock_last_ms = nowMs;
+    glycolRuntime.clock_elapsed_ms = nowMs;
+    glycolRuntime.last_pump_active_s = nowMs / 1000.0;
+    glycolRuntime.last_heater_active_s = nowMs / 1000.0;
+    glycolRuntime.cooling.reset(extendedSettings.glycolCoolingAlgorithm);
+    glycolRuntime.cooling.restoreTuning(tuning);
+    glycolRuntime.cooling.externalOff(nowMs / 1000.0);
+    glycolRuntime.cooling_output = glycolRuntime.cooling.output();
+    lastCoolTime = lastHeatTime = lastIdleTime = ticks.seconds();
+    initFilters();
 }
 
 
@@ -712,6 +609,7 @@ void TempControl::setBeerTemp(temperature newTemp){
 	}
 	updatePID();
 	updateState();
+	if (extendedSettings.glycol) updateOutputs();
 	if(cs.mode != Modes::beerProfile || abs(storedBeerSetting - newTemp) > intToTempDiff(1)/4){
 		// more than 1/4 degree C difference with EEPROM
 		// Do not store settings every time in profile mode, because EEPROM has limited number of write cycles.
@@ -768,6 +666,58 @@ void TempControl::getControlVariablesDoc(JsonDocument& doc) {
   doc["posPeakEst"] = tempToDouble(cv.posPeakEstimate, Config::TempFormat::tempDecimals);
   doc["negPeak"] = tempToDouble(cv.negPeak, Config::TempFormat::tempDecimals);
   doc["posPeak"] = tempToDouble(cv.posPeak, Config::TempFormat::tempDecimals);
+  if (extendedSettings.glycol) {
+    // Explicit units: display format never changes these internal quantities.
+    JsonObject cooling = doc["glycolCooling"].to<JsonObject>();
+    const auto& output = glycolRuntime.cooling_output;
+    cooling["algorithm"] = glycolRuntime.cooling.algorithmVersion();
+    cooling["selection"] = GlycolCooling::selectionName(glycolRuntime.cooling.selection());
+    cooling["requestedSelection"] = GlycolCooling::selectionName(extendedSettings.glycolCoolingAlgorithm);
+    cooling["switchPending"] = glycolRuntime.cooling.switchPending() ||
+        glycolRuntime.cooling.selection() != extendedSettings.glycolCoolingAlgorithm;
+    cooling["phase"] = GlycolCooling::Controller::phaseName(output.phase);
+    cooling["pumpOn"] = output.pump_on;
+    cooling["fullCooling"] = output.full_cooling;
+    cooling["temperatureC"] = output.temperature_c;
+    cooling["setpointC"] = cs.beerSetting == INVALID_TEMP ? 0.0 :
+        (static_cast<int32_t>(cs.beerSetting) - C_OFFSET) / 512.0;
+    cooling["setpointValid"] = cs.beerSetting != INVALID_TEMP;
+    temperature raw = beerSensor->readRawCached();
+    cooling["sensorValid"] = raw != INVALID_TEMP && beerSensor->isConnected();
+    cooling["sensorConnected"] = beerSensor->isConnected();
+    cooling["sensorFailedReads"] = beerSensor->getFailedReadCount();
+    if (raw == INVALID_TEMP) cooling["rawC"] = nullptr;
+    else cooling["rawC"] = (static_cast<int32_t>(raw) - C_OFFSET) / 512.0;
+    temperature glycolRaw = fridgeSensor->readRawCached();
+    cooling["glycolSensorValid"] = glycolRaw != INVALID_TEMP && fridgeSensor->isConnected();
+    if (glycolRaw == INVALID_TEMP) cooling["glycolRawC"] = nullptr;
+    else cooling["glycolRawC"] = (static_cast<int32_t>(glycolRaw) - C_OFFSET) / 512.0;
+    cooling["uptimeMillis"] = glycolRuntime.clock_elapsed_ms;
+    cooling["coastAgeSeconds"] = output.phase == GlycolCooling::Phase::Coast
+        ? static_cast<uint32_t>(ticks.millis() - glycolRuntime.t_pump_off) / 1000.0 : 0.0;
+    cooling["coolerActive"] = cooler != &defaultActuator && cooler->isActive();
+    cooling["heaterActive"] = heater != &defaultActuator && heater->isActive();
+    cooling["lightActive"] = light != &defaultActuator && light->isActive();
+    cooling["rateCPerSecond"] = output.rate_c_per_s;
+    if (glycolRuntime.cooling.selection() == GlycolCooling::Algorithm::PredictiveCoast) {
+        cooling["coastSeconds"] = output.coast_s;
+        cooling["budgetGainCPerPumpSecond"] = output.budget_gain_c_per_s;
+        cooling["responseUpdates"] = output.response_updates;
+    } else {
+        cooling["gainCPerPumpSecond"] = output.gain_c_per_on_s;
+    }
+    cooling["learningUpdates"] = output.learning_updates;
+    // Null pulse budget means continuous demand (JSON has no Infinity).
+    if (!std::isfinite(output.pulse_budget_s)) cooling["pulseBudgetSeconds"] = nullptr;
+    else cooling["pulseBudgetSeconds"] = output.pulse_budget_s;
+    cooling["actualOnSeconds"] = output.pump_on
+        ? glycolRuntime.clock_elapsed_ms / 1000.0 - glycolRuntime.pump_started_s : 0.0;
+    cooling["lastCompletedOnSeconds"] = output.actual_on_s;
+    cooling["predictedEndpointC"] = output.predicted_endpoint_c;
+    cooling["minOnSeconds"] = glycolRuntime.cooling.minOnSeconds();
+    cooling["minOffSeconds"] = glycolRuntime.cooling.minOffSeconds();
+    cooling["learningPersistence"] = "flash";
+  }
 }
 
 /**
@@ -803,6 +753,58 @@ void TempControl::getControlConstantsDoc(JsonDocument& doc) {
   doc["beerSlopeFilt"] = tempControl.cc.beerSlopeFilter;
   doc["lah"] = tempControl.cc.lightAsHeater;
   doc["hs"] = tempControl.cc.rotaryHalfSteps;
+  doc["KpHeat"] = fixedPointToDouble(cc.Kp_heat, Config::TempFormat::fixedPointDecimals);
+  doc["KiHeat"] = fixedPointToDouble(cc.Ki_heat, Config::TempFormat::fixedPointDecimals);
+  doc["KdHeat"] = fixedPointToDouble(cc.Kd_heat, Config::TempFormat::fixedPointDecimals);
+  doc["pidMaxHeat"] = tempDiffToDouble(cc.pidMax_heat, Config::TempFormat::tempDiffDecimals);
+  if (extendedSettings.glycol) {
+    JsonObject cooling = doc["glycolCoolingConfig"].to<JsonObject>();
+    cooling["algorithm"] = glycolRuntime.cooling.algorithmVersion();
+    cooling["selection"] = GlycolCooling::selectionName(glycolRuntime.cooling.selection());
+    if (glycolRuntime.cooling.selection() == GlycolCooling::Algorithm::PredictiveCoast) {
+        const auto& config = glycolRuntime.cooling.predictiveConfiguration();
+        cooling["min_on_s"] = config.min_on_s;
+        cooling["min_off_s"] = config.min_off_s;
+        cooling["rate_window_s"] = config.rate_window_s;
+        cooling["measurement_window_s"] = config.measurement_window_s;
+        cooling["deadband_c"] = config.deadband_c;
+        cooling["learning_fraction"] = config.learning_fraction;
+        cooling["observe_coast_s"] = config.observe_coast_s;
+        cooling["max_observe_coast_s"] = config.max_observe_coast_s;
+        cooling["initial_coast_s"] = config.initial_coast_s;
+        cooling["min_coast_estimate_s"] = config.min_coast_estimate_s;
+        cooling["max_coast_estimate_s"] = config.max_coast_estimate_s;
+        cooling["rate_floor_c_per_s"] = config.rate_floor_c_per_s;
+        cooling["near_target_c"] = config.near_target_c;
+        cooling["startup_pulse_s"] = config.startup_pulse_s;
+        cooling["startup_budget_c_per_s"] = config.startup_budget_c_per_s;
+        cooling["restart_margin_c"] = config.restart_margin_c;
+        cooling["budget_learning_fraction"] = config.budget_learning_fraction;
+        cooling["minimum_budget_gain_c_per_s"] = config.minimum_budget_gain_c_per_s;
+        cooling["maximum_blind_budget_s"] = config.maximum_blind_budget_s;
+    } else {
+        const auto& config = glycolRuntime.cooling.doseConfiguration();
+        cooling["min_on_s"] = config.min_on_s;
+        cooling["min_off_s"] = config.min_off_s;
+        cooling["rate_window_s"] = config.rate_window_s;
+        cooling["measurement_window_s"] = config.measurement_window_s;
+        cooling["deadband_c"] = config.deadband_c;
+        cooling["learning_fraction"] = config.learning_fraction;
+        cooling["observe_coast_s"] = config.observe_coast_s;
+        cooling["max_observe_coast_s"] = config.max_observe_coast_s;
+        cooling["initial_gain_c_per_on_s"] = config.initial_gain_c_per_on_s;
+        cooling["minimum_gain_c_per_on_s"] = config.minimum_gain_c_per_on_s;
+        cooling["maximum_gain_c_per_on_s"] = config.maximum_gain_c_per_on_s;
+        cooling["dose_fraction"] = config.dose_fraction;
+        cooling["initial_probe_s"] = config.initial_probe_s;
+        cooling["far_probe_s"] = config.far_probe_s;
+        cooling["far_error_c"] = config.far_error_c;
+        cooling["saturation_dose_s"] = config.saturation_dose_s;
+        cooling["unresolved_error_c"] = config.unresolved_error_c;
+        cooling["stop_horizon_s"] = config.stop_horizon_s;
+        cooling["settled_rate_c_per_s"] = config.settled_rate_c_per_s;
+    }
+  }
 }
 
 
@@ -818,6 +820,7 @@ void TempControl::getControlSettingsDoc(JsonDocument& doc) {
   doc["fridgeSet"] = tempToDouble(cs.fridgeSetting, Config::TempFormat::tempDecimals);
   doc["heatEst"] = fixedPointToDouble(cs.heatEstimator, Config::TempFormat::fixedPointDecimals);
   doc["coolEst"] = fixedPointToDouble(cs.coolEstimator, Config::TempFormat::fixedPointDecimals);
+
 }
 
 
@@ -828,8 +831,25 @@ MinTimes::MinTimes() {
 }
 
 void MinTimes::setDefaults() {
-	if(settings_choice == MIN_TIMES_DEFAULT) {
-		// Normal Delay
+    // Glycol mode has different timing requirements than compressor mode
+    // Glycol systems can respond faster and don't need compressor protection delays
+    if(extendedSettings.glycol && settings_choice != MIN_TIMES_CUSTOM) {
+        // Glycol Mode - Time-proportional control with 1000s window
+        MIN_COOL_OFF_TIME = 30;
+        MIN_HEAT_OFF_TIME = 30;
+        MIN_COOL_ON_TIME = 30;
+        MIN_HEAT_ON_TIME = 30;
+
+        MIN_COOL_OFF_TIME_FRIDGE_CONSTANT = 30;
+        MIN_SWITCH_TIME = 60;
+        COOL_PEAK_DETECT_TIME = 300;
+        HEAT_PEAK_DETECT_TIME = 300;
+
+        // Time-proportional control settings
+        GLYCOL_WINDOW_PERIOD = 1000;
+        GLYCOL_MIN_HEAT_ON_TIME = 10;
+    } else if(settings_choice == MIN_TIMES_DEFAULT) {
+		// Compressor Mode - Normal Delay
 		MIN_COOL_OFF_TIME = 300;
 		MIN_HEAT_OFF_TIME = 300;
 		MIN_COOL_ON_TIME = 180;
@@ -839,8 +859,11 @@ void MinTimes::setDefaults() {
 		MIN_SWITCH_TIME = 600;
 		COOL_PEAK_DETECT_TIME = 1800;
 		HEAT_PEAK_DETECT_TIME = 900;
+
+        GLYCOL_WINDOW_PERIOD = 1000;
+        GLYCOL_MIN_HEAT_ON_TIME = 10;
 	} else if(settings_choice == MIN_TIMES_LOW_DELAY) {
-		// Low Delay Mode
+		// Compressor Mode - Low Delay
 		MIN_COOL_OFF_TIME = 60;
 		MIN_HEAT_OFF_TIME = 300;
 		MIN_COOL_ON_TIME = 20;
@@ -850,8 +873,11 @@ void MinTimes::setDefaults() {
 		MIN_SWITCH_TIME = 600;
 		COOL_PEAK_DETECT_TIME = 1800;
 		HEAT_PEAK_DETECT_TIME = 900;
+
+        GLYCOL_WINDOW_PERIOD = 1000;
+        GLYCOL_MIN_HEAT_ON_TIME = 10;
 	} else {
-		// Custom Delay -- Effectively a noop, as the defaults are set  when the json gets loaded
+		// Custom Delay -- Effectively a noop, as the defaults are set when the json gets loaded
 	}
 }
 
@@ -895,6 +921,10 @@ void MinTimes::loadFromFilesystem() {
 	if(json_doc[MinTimesKeys::MIN_SWITCH_TIME].is<uint16_t>()) MIN_SWITCH_TIME = json_doc[MinTimesKeys::MIN_SWITCH_TIME];
 	if(json_doc[MinTimesKeys::COOL_PEAK_DETECT_TIME].is<uint16_t>()) COOL_PEAK_DETECT_TIME = json_doc[MinTimesKeys::COOL_PEAK_DETECT_TIME];
 	if(json_doc[MinTimesKeys::HEAT_PEAK_DETECT_TIME].is<uint16_t>()) HEAT_PEAK_DETECT_TIME = json_doc[MinTimesKeys::HEAT_PEAK_DETECT_TIME];
+
+    // Glycol mode time-proportional control settings
+    if(json_doc[MinTimesKeys::GLYCOL_WINDOW_PERIOD].is<uint16_t>()) GLYCOL_WINDOW_PERIOD = json_doc[MinTimesKeys::GLYCOL_WINDOW_PERIOD];
+    if(json_doc[MinTimesKeys::GLYCOL_MIN_HEAT_ON_TIME].is<uint16_t>()) GLYCOL_MIN_HEAT_ON_TIME = json_doc[MinTimesKeys::GLYCOL_MIN_HEAT_ON_TIME];
 }
 
 
@@ -915,4 +945,49 @@ void MinTimes::toJson(JsonDocument &doc) {
 	doc[MinTimesKeys::MIN_SWITCH_TIME] = MIN_SWITCH_TIME;
 	doc[MinTimesKeys::COOL_PEAK_DETECT_TIME] = COOL_PEAK_DETECT_TIME;
 	doc[MinTimesKeys::HEAT_PEAK_DETECT_TIME] = HEAT_PEAK_DETECT_TIME;
+
+    // Glycol mode time-proportional control settings
+    doc[MinTimesKeys::GLYCOL_WINDOW_PERIOD] = GLYCOL_WINDOW_PERIOD;
+    doc[MinTimesKeys::GLYCOL_MIN_HEAT_ON_TIME] = GLYCOL_MIN_HEAT_ON_TIME;
+}
+
+// ============================================================================
+// GLYCOL MODE: Selectable cooling runtime
+// See docs/GLYCOL_COOLING.md for design documentation
+// ============================================================================
+
+
+
+// ----- GlycolRuntimeState -----
+
+void GlycolRuntimeState::reset() {
+    cooling.reset();
+    cooling_output = cooling.output();
+    clock_initialized = false;
+    clock_last_ms = 0;
+    clock_elapsed_ms = 0;
+    cooling_step_initialized = false;
+    cooling_last_step_ms = 0;
+    pid_step_initialized = false;
+    pid_last_step_ms = 0;
+    last_heater_active_s = 0;
+    last_pump_active_s = 0;
+    pump_started_s = 0;
+    state = GLYCOL_IDLE;
+    t_pump_off = 0;
+    heating_output = 0;
+    heating_window_active = false;
+    heating_window_start_ms = 0;
+    heating_window_on_time_s = 0;
+    heating_wait_reason = GLYCOL_HEATING_WAIT_NONE;
+}
+
+// ----- TempControl Glycol Methods -----
+
+void TempControl::loadGlycolParams() {
+    glycolConfig.loadFromFilesystem();
+    glycolRuntime.reset();
+    glycolRuntime.cooling.reset(extendedSettings.glycolCoolingAlgorithm);
+    glycolTuning.load(glycolRuntime.cooling, ticks.millis());
+    glycolRuntime.cooling_output = glycolRuntime.cooling.output();
 }

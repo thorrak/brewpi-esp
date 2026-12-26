@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TemperatureFormats.h"
+#include "GlycolCoolingAlgorithm.h"
 typedef uint8_t DeviceAddress[8];
 
 #ifdef HAS_BLUETOOTH
@@ -58,6 +59,10 @@ public:
     uint8_t lightAsHeater;		//!< Use the light to heat rather than the configured heater device
     uint8_t rotaryHalfSteps; //!< Define whether to use full or half steps for the rotary encoder
     temperature pidMax;
+    temperature Kp_heat;    //!< Separate heating Kp for glycol mode
+    temperature Ki_heat;    //!< Separate heating Ki for glycol mode
+    temperature Kd_heat;    //!< Separate heating Kd for glycol mode
+    temperature pidMax_heat; //!< Separate heating pidMax for glycol mode
     char tempFormat; //!< Temperature format (F/C)
 
     void toJson(JsonDocument &doc);
@@ -197,6 +202,7 @@ public:
     bool invertTFT;  //<! Whether or not to invert the TFT
     bool largeTFT;  //<! Whether or not to use a large TFT
     bool glycol;  //<! Whether or not to use glycol mode
+    GlycolCooling::Algorithm glycolCoolingAlgorithm; //!< Requested cooling controller; applied at a safe pump-OFF boundary
     bool resetScreenOnPin;  //<! Whether or not to reset the screen when an ActuatorArduinoPin toggles
 
     #ifdef HAS_BLUETOOTH
@@ -210,8 +216,10 @@ public:
     void loadFromFilesystem();
     void setDefaults();
     void processSettingKeypair(JsonPair kv);
+    static bool validateSettingsJson(const JsonDocument &doc);
 
     void setGlycol(bool setting);
+    bool setGlycolCoolingAlgorithm(GlycolCooling::Algorithm setting);
     void setInvertTFT(bool setting);
     void setLargeTFT(bool setting);
     void setResetScreenOnPin(bool setting);

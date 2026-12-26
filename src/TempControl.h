@@ -28,7 +28,12 @@
 #include "EepromManager.h"
 #include "ActuatorAutoOff.h"
 #include "EepromStructs.h"
+#include "GlycolParams.h"
+#include "GlycolCoolingController.h"
+#include "GlycolTuning.h"
 #include <ArduinoJson.h>
+
+struct ControlContext;
 
 
 /**
@@ -39,6 +44,79 @@
  * @{
  */
 
+// ===== GLYCOL MODE: Selectable cooling / time-proportional heating =====
+// See docs/GLYCOL_COOLING.md for the cooling algorithm selection.
+
+/**
+ * Runtime states used for glycol control and diagnostics.
+ */
+enum GlycolState : uint8_t {
+    GLYCOL_IDLE = 0,              //!< Monitoring temperature, waiting to cool
+    GLYCOL_COOLING = 1,           //!< Pump on, actively cooling
+    GLYCOL_COASTING = 2,          //!< Pump off, temperature still dropping, measuring coast
+    GLYCOL_FULL_COOLING = 3,     //!< Continuous cooling demand
+    GLYCOL_HEATING = 4            //!< Beer-only heating via time-proportional duty cycle
+};
+
+/**
+ * Internal reason for WAITING_TO_HEAT while in glycol heating mode.
+ * Distinguishes actuator protection delays from the OFF portion of a heating
+ * duty cycle while the reported control state is WAITING_TO_HEAT.
+ */
+enum GlycolHeatingWaitReason : uint8_t {
+    GLYCOL_HEATING_WAIT_NONE = 0,
+    GLYCOL_HEATING_WAIT_HEAT_OFF_DELAY = 1,
+    GLYCOL_HEATING_WAIT_SWITCH_DELAY = 2,
+    GLYCOL_HEATING_WAIT_WINDOW_OFF = 3
+};
+
+/**
+ * State of the current time-proportional heating window.
+ */
+struct GlycolHeatingWindowState {
+    uint16_t period_s;
+    uint16_t on_time_s;
+    uint16_t elapsed_in_window_s;
+    bool on_slice_active;
+};
+
+/**
+ * Result of actuator protection gating for a potential OFF->ON transition.
+ */
+struct GlycolHeatingGateResult {
+    bool allowed;
+    uint16_t wait_time_s;
+    GlycolHeatingWaitReason reason;
+};
+
+/**
+ * Glycol controller state. Only learned cooling tuning is persisted.
+ */
+struct GlycolRuntimeState {
+    GlycolCooling::Controller cooling{};
+    GlycolCooling::Output cooling_output{};
+    bool clock_initialized = false;
+    uint32_t clock_last_ms = 0;
+    uint64_t clock_elapsed_ms = 0;
+    bool cooling_step_initialized = false;
+    uint64_t cooling_last_step_ms = 0;
+    bool pid_step_initialized = false;
+    uint64_t pid_last_step_ms = 0;
+    // Real active-interval ends on the extended monotonic clock. Boot starts at 0.
+    double last_heater_active_s = 0;
+    double last_pump_active_s = 0;
+    double pump_started_s = 0;
+
+    GlycolState state;                    //!< Current glycol state machine state
+    uint32_t t_pump_off;                  //!< Timestamp when pump turned off (ms)
+    temperature heating_output;           //!< Heat authority from PID (0..pidMax_heat)
+    bool heating_window_active;          //!< A duty window has been started
+    uint32_t heating_window_start_ms;     //!< Start of current heating duty-cycle window
+    uint16_t heating_window_on_time_s;    //!< Requested ON time in current heating window
+    GlycolHeatingWaitReason heating_wait_reason; //!< Internal reason for WAITING_TO_HEAT
+
+    void reset();
+};
 
 // These two structs are stored in and loaded from EEPROM
 // struct ControlSettings was moved to EepromStructs.h
@@ -82,6 +160,10 @@ public:
     uint16_t COOL_PEAK_DETECT_TIME;  //! Time allowed for cooling peak detection
     uint16_t HEAT_PEAK_DETECT_TIME;  //! Time allowed for heating peak detection
 
+    // Glycol mode time-proportional control settings
+    uint16_t GLYCOL_WINDOW_PERIOD;  //! Window period for time-proportional control in seconds (default: 1000s)
+    uint16_t GLYCOL_MIN_HEAT_ON_TIME;    //! Minimum heating duty slice; cooling uses the selected cooling configuration (2s)
+
 	void toJson(JsonDocument &doc);
     void storeToFilesystem();
     void loadFromFilesystem();
@@ -108,6 +190,8 @@ namespace MinTimesKeys {
 	constexpr auto MIN_SWITCH_TIME = "MIN_SWITCH_TIME";
 	constexpr auto COOL_PEAK_DETECT_TIME = "COOL_PEAK_DETECT_TIME";
 	constexpr auto HEAT_PEAK_DETECT_TIME = "HEAT_PEAK_DETECT_TIME";
+	constexpr auto GLYCOL_WINDOW_PERIOD = "GLYCOL_WINDOW_PERIOD";
+	constexpr auto GLYCOL_MIN_HEAT_ON_TIME = "GLYCOL_MIN_HEAT_ON_TIME";
 };
 
 // struct ControlConstants was moved to EepromStructs.h
@@ -219,6 +303,7 @@ public:
 	TEMP_CONTROL_METHOD temperature getRoomTemp();
 
 	TEMP_CONTROL_METHOD void setMode(char newMode, bool force=false);
+    TEMP_CONTROL_METHOD void resumeAfterWaterTest(const ControlSettings& saved);
 
   /**
    * Get current temp control mode
@@ -289,11 +374,6 @@ public:
   TEMP_CONTROL_METHOD void getControlConstantsDoc(JsonDocument& doc);
   TEMP_CONTROL_METHOD void getControlSettingsDoc(JsonDocument& doc);
 
-private:
-	TEMP_CONTROL_METHOD void increaseEstimator(temperature * estimator, temperature error);
-	TEMP_CONTROL_METHOD void decreaseEstimator(temperature * estimator, temperature error);
-	
-	TEMP_CONTROL_METHOD void updateEstimatedPeak(uint16_t estimate, temperature estimator, uint16_t sinceIdle);
 public:
 	TEMP_CONTROL_FIELD TempSensor* beerSensor; //!< Temp sensor monitoring beer
 	TEMP_CONTROL_FIELD TempSensor* fridgeSensor; //!< Temp sensor monitoring fridge
@@ -310,11 +390,22 @@ public:
 	TEMP_CONTROL_FIELD ControlSettings cs;
 	TEMP_CONTROL_FIELD ControlVariables cv;
 
+	// Glycol mode: Selectable beer-only cooling
+	TEMP_CONTROL_FIELD GlycolConfig glycolConfig;           //!< Heating configuration (persisted)
+	TEMP_CONTROL_FIELD GlycolTuningStore glycolTuning;
+	TEMP_CONTROL_FIELD GlycolRuntimeState glycolRuntime;    //!< Active cooling and heating state
+
+	TEMP_CONTROL_METHOD void loadGlycolParams();            //!< Load heating settings and cooling tuning into fresh runtime
+
 	TEMP_CONTROL_FIELD uint16_t getMinCoolOnTime();
 	TEMP_CONTROL_FIELD uint16_t getMinHeatOnTime();
 
 
 private:
+	/** Build a mode-controller view over the current TempControl state. */
+	TEMP_CONTROL_METHOD ControlContext makeControlContext();
+	TEMP_CONTROL_METHOD void resetGlycolControl();
+
 	/**
    * Keep track of beer setting stored in EEPROM
    */

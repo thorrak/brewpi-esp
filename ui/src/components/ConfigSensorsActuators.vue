@@ -18,7 +18,7 @@
 <!--            </div>-->
           </div>
 
-          <!-- GLYCOL_DISABLED_ON_ESP_IDF START: glycol-mode no-beer warning removed
+          <!-- Glycol mode: Beer sensor is required, fridge sensor is not used -->
           <div class="border-l-4 border-red-400 bg-red-50 p-4 mt-8" v-if="ExtendedSettingsStore.glycol && !hasBeerSensor">
             <div class="flex">
               <div class="flex-shrink-0">
@@ -31,9 +31,8 @@
               </div>
             </div>
           </div>
-          GLYCOL_DISABLED_ON_ESP_IDF END -->
           <!-- Compressor mode: Fridge sensor is required -->
-          <div class="border-l-4 border-red-400 bg-red-50 p-4 mt-8" v-if="!hasFridgeSensor"><!-- GLYCOL_DISABLED_ON_ESP_IDF: was v-else-if="!ExtendedSettingsStore.glycol && !hasFridgeSensor" -->
+          <div class="border-l-4 border-red-400 bg-red-50 p-4 mt-8" v-else-if="!ExtendedSettingsStore.glycol && !hasFridgeSensor">
             <div class="flex">
               <div class="flex-shrink-0">
                 <ExclamationTriangleIcon class="h-5 w-5 text-red-400" aria-hidden="true" />
@@ -46,7 +45,7 @@
             </div>
           </div>
           <!-- Compressor mode: Beer sensor is optional but recommended -->
-          <div class="border-l-4 border-yellow-400 bg-yellow-50 p-4 mt-8" v-else-if="!hasBeerSensor"><!-- GLYCOL_DISABLED_ON_ESP_IDF: was v-else-if="!ExtendedSettingsStore.glycol && !hasBeerSensor" -->
+          <div class="border-l-4 border-yellow-400 bg-yellow-50 p-4 mt-8" v-else-if="!ExtendedSettingsStore.glycol && !hasBeerSensor">
             <div class="flex">
               <div class="flex-shrink-0">
                 <ExclamationTriangleIcon class="h-5 w-5 text-yellow-400" aria-hidden="true" />
@@ -143,7 +142,7 @@
                         <div class="text-gray-500" v-if="sensor.device_hardware === 'tplink_switch'">{{ sensor.address }}</div>
                       </td>
                       <td class="whitespace-nowrap px-3 py-4 text-sm text-gray-500">
-                        {{ $t("sitewide.brewpi_device_functions." + sensor.device_function) }}
+                        {{ $t("sitewide.brewpi_device_functions." + deviceFunctionLabel(sensor.device_function, ExtendedSettingsStore.glycol)) }}
                       </td>
                       <td class="relative whitespace-nowrap py-4 pl-3 pr-6 text-right text-sm font-medium">
                         <AssignSensorModal :sensor="sensor" v-on:device-updated="delayedRefreshDevices" />
@@ -169,6 +168,7 @@ import { useExtendedSettingsStore } from "@/stores/ExtendedSettingsStore";
 import AssignSensorModal from "@/components/sensors/AssignSensorModal.vue";
 import { ExclamationTriangleIcon, InformationCircleIcon } from '@heroicons/vue/24/outline'
 import { ref } from "vue";
+import { deviceFunctionLabel } from "@/mixins/BrewPiSensor";
 
 export default {
   name: "ConfigSensorsActuators",
@@ -194,6 +194,7 @@ export default {
     return {
       BrewPiSensorStore: useBrewPiSensorStore(),  // Updated in ConfigSensorsActuators.vue
       ExtendedSettingsStore: useExtendedSettingsStore(),
+      deviceFunctionLabel,
       hasFridgeSensor,
       hasBeerSensor,
       hasHeatActuator,
