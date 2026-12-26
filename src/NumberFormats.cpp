@@ -19,19 +19,28 @@
  */
 
 #include "NumberFormats.h"
+#include <math.h>
 #include <string.h>
+
+static uint8_t hexValue(char c) {
+  if (c >= 'a') return c - 'a' + 10;
+  return c >= 'A' ? c - 'A' + 10 : c - '0';
+}
 
 /**
  * \brief Parse string into 8-bit bytes
+ *
+ * \param len - Number of bytes. The string must be exactly twice as many hex digits.
+ * \return false, with data left unchanged, if the string is anything else
  */
-void parseBytes(uint8_t *data, const char *s, uint8_t len) {
-  char c;
-  while ((c = *s++)) {
-    uint8_t d = (c >= 'A' ? c - 'A' + 10 : c - '0') << 4;
-    c = *s++;
-    d |= (c >= 'A' ? c - 'A' + 10 : c - '0');
-    *data++ = d;
+bool parseBytes(uint8_t *data, const char *s, uint8_t len) {
+  const size_t digits = 2 * (size_t)len;
+  if (strlen(s) != digits || strspn(s, "0123456789abcdefABCDEF") != digits) return false;
+
+  for (uint8_t i = 0; i < len; i++) {
+    data[i] = (hexValue(s[2 * i]) << 4) | hexValue(s[2 * i + 1]);
   }
+  return true;
 }
 
 /**
@@ -61,4 +70,24 @@ uint64_t bytesToAddress(const uint8_t *bytes) {
   uint64_t address;
   memcpy(&address, bytes, 8);
   return address;
+}
+
+/**
+ * \brief Convert a calibration offset in the display unit to the nearest sixteenth of a degree C
+ *
+ * Offsets that do not fit stop at the lowest or highest one that does.
+ */
+int8_t calibrationFromDisplay(double offset, char tempFormat) {
+  const double sixteenths = offset * 16 * (tempFormat == 'F' ? 5.0 / 9.0 : 1.0);
+  if (isnan(sixteenths)) return 0;
+  if (sixteenths <= INT8_MIN) return INT8_MIN;
+  if (sixteenths >= INT8_MAX) return INT8_MAX;
+  return (int8_t)lround(sixteenths);
+}
+
+/**
+ * \brief Convert a calibration offset in sixteenths of a degree C to the display unit
+ */
+double calibrationToDisplay(int8_t calibration, char tempFormat) {
+  return calibration / 16.0 * (tempFormat == 'F' ? 1.8 : 1.0);
 }

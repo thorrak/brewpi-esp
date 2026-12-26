@@ -8,14 +8,59 @@ on:
       - master
     # tags:
     #   - "v*"
-  # pull_request:
-  #   types: [ open, synchronize, edited, reopened, closed ]
+  pull_request:
 
 concurrency:
-  group: ${{ github.workflow }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  native_tests:
+    name: Native tests
+    # macOS because the suite has only been run with Apple clang. GCC on Ubuntu rejects some of its fixtures.
+    runs-on: macos-latest
+
+    steps:
+    - uses: actions/checkout@v5
+    - name: Set up Python
+      uses: actions/setup-python@v6
+      with:
+        python-version: "3.13"
+    - name: Install uv
+      uses: astral-sh/setup-uv@v7
+      with:
+        version: "latest"
+        enable-cache: false
+    - name: Install PlatformIO
+      run: |
+        uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.18.zip
+    - name: Install ArduinoJson
+      # The suite only needs these headers, so leave out the ESP32 platform and toolchains
+      run: |
+        pio pkg install -e esp32_wifi_tft --no-save -l "$(grep -m1 -o 'bblanchon/ArduinoJson.*' platformio.ini)"
+    - name: Run native tests
+      run: python3 tests/run_native.py
+
+  ui_tests:
+    name: UI tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ui
+
+    steps:
+    - uses: actions/checkout@v5
+    - name: Set up Node.js
+      uses: actions/setup-node@v6
+      with:
+        node-version: "22"
+        cache: npm
+        cache-dependency-path: ui/package-lock.json
+    - name: Install dependencies
+      run: npm ci
+    - name: Run UI tests
+      run: npm test
+
   build:
     name: Build bins for ${{ matrix.pio_env }}
     strategy:
@@ -87,6 +132,8 @@ jobs:
 
 
     - name: Create Draft Release
+      # Pull requests from forks only get a read-only token
+      if: github.event_name != 'pull_request'
       uses: softprops/action-gh-release@v2
       # if: startsWith(github.ref, 'refs/tags/')
       with:

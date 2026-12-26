@@ -8,11 +8,15 @@
 #include <string>
 #include <ArduinoJson.hpp>
 
+#include "http_response.h"
+
 
 #define FULL_CONFIG_PUSH_DELAY      (5 * 60)        // 5 minute delay on pushing a "full config" to the endpoint
 // TODO - Make LCD_PUSH_DELAY configurable
 #define LCD_PUSH_DELAY              (25)            // 25 second delay on pushing LCD data to the endpoint
 #define REGISTER_DEVICE_DELAY   LCD_PUSH_DELAY      // 30 second delay on reattempting if unregistered
+#define RETRY_DELAY_MIN             (5)             // Seconds to wait after a first failure. Doubles with each one after that...
+#define RETRY_DELAY_MAX             LCD_PUSH_DELAY  // ...up to this
 
 
 namespace UpstreamAPIEndpoints {
@@ -69,6 +73,25 @@ public:
 
 };
 
+/**
+ * \brief Spaces out attempts at something that keeps failing
+ */
+class RetryBackoff
+{
+    uint32_t failed_at_ms = 0;
+    uint32_t delay_ms = 0;  // 0 if the last attempt worked
+
+public:
+    // The subtraction stays right when the millisecond counter rolls over
+    bool waiting(uint32_t now_ms) const { return delay_ms != 0 && now_ms - failed_at_ms < delay_ms; }
+    void succeeded() { delay_ms = 0; }
+    void failed(uint32_t now_ms) {
+        failed_at_ms = now_ms;
+        delay_ms = delay_ms == 0 ? RETRY_DELAY_MIN * 1000 : delay_ms * 2;
+        if (delay_ms > RETRY_DELAY_MAX * 1000) delay_ms = RETRY_DELAY_MAX * 1000;
+    }
+};
+
 class restHandler
 {
     enum class httpMethod {
@@ -99,7 +122,6 @@ public:
     restHandler();
     void init();
     bool configured_for_fermentrack_rest();
-    bool send_bluetooth_crash_report();
     void process();
 
     // Force-send flags — set to trigger an immediate send on the next process() cycle
@@ -122,6 +144,16 @@ private:
     bool full_config_send_due();
     bool register_attempt_due();
 
+    // Failed requests. Each kind waits on its own, so one that keeps failing does not hold up the others.
+    RetryBackoff message_fetch_retry;
+    RetryBackoff ack_retry;
+    RetryBackoff config_fetch_retry;
+    // No reply at all. An attempt then stops temperature control until it times out, so everything but the status push waits.
+    RetryBackoff server_retry;
+    bool server_replied = true;  // Whether the last request got a reply, even a bad one
+    void record_reply();
+    void record_attempt(RetryBackoff &retry, bool successful);
+
     // Message state
     bool messages_pending_on_server = false;
     bool needs_config_fetch = false;
@@ -137,7 +169,9 @@ private:
     // Message processing — split into local apply + one-at-a-time HTTP acks
     restMessages messages;
     restMessages pending_acks;
+    bool acks_follow_config = false;  // Whether the updates waiting for an ack were applied, not cancelled by a reset
     void apply_pending_messages();
+    bool perform_next_action();
     bool ack_next_pending_message();
     bool reset_eeprom();
     bool reset_connection();
@@ -150,7 +184,7 @@ private:
     bool get_url(char *url, size_t size, const char *path);
     bool get_url(char *url, size_t size, const char *path, const char *device_id, const char *api_key);
     sendResult send_json_str(std::string &payload, const char *url, httpMethod method);
-    sendResult send_json_str(std::string &payload, const char *url, std::string &response, httpMethod method);
+    sendResult send_json_str(std::string &payload, const char *url, HttpResponse &response, httpMethod method);
     void get_useragent(char *ua, size_t size);
 
 };

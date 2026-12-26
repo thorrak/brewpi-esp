@@ -27,7 +27,7 @@ if headers is None:
     raise SystemExit('Build a firmware target first to install ArduinoJson.')
 allowed = {'#include "WaterTest.h"', '#include "WaterTestCore.h"', '#include "WaterTestProtocol.h"',
            '#include "WaterTestStorage.h"', '#include "WaterTestTransport.h"', '#include "WaterTestUpload.h"',
-           '#include "WaterTestControllerSnapshot.h"'}
+           '#include "WaterTestReserve.h"', '#include "WaterTestControllerSnapshot.h"'}
 source = '\n'.join(line for name in ('WaterTestStorage.cpp', 'WaterTestTransport.cpp', 'WaterTest.cpp')
                    for line in (root / 'src' / name).read_text().splitlines()
                    if not line.startswith('#include') or line in allowed)
@@ -103,7 +103,12 @@ with tempfile.TemporaryDirectory(prefix='water-test-backend-') as temp:
                           ('orphan_controller_one_tmp', 'orphan_blocked'),
                           ('orphan_controller_only', 'orphan_blocked'),
                           ('orphan_controller_tmp_only', 'orphan_blocked'),
-                          ('orphan_controller_two_tmp', 'orphan_blocked')]:
+                          ('orphan_controller_two_tmp', 'orphan_blocked'),
+                          *((f'cleanup_cut_{removals}', 'cleanup_cut') for removals in range(1, 19)),
+                          ('old_cleanup_proven', 'idle'), ('old_cleanup_no_receipt', 'orphan_blocked'),
+                          ('old_cleanup_no_resume', 'orphan_blocked'),
+                          ('old_cleanup_other_receipt', 'orphan_blocked'),
+                          ('old_cleanup_damaged_receipt', 'orphan_blocked')]:
         reboot = build / before
         subprocess.run([str(binary), before + '_before_reboot', str(reboot)], check=True)
         subprocess.run([str(binary), after + '_after_reboot', str(reboot)], check=True)
@@ -115,6 +120,25 @@ with tempfile.TemporaryDirectory(prefix='water-test-backend-') as temp:
             arguments.recovery_fixture_dir.mkdir(parents=True, exist_ok=True)
             name = 'recovered-controller-observation.json'
             (arguments.recovery_fixture_dir / name).write_bytes((reboot / name).read_bytes())
+    # A start cut short before its manifest is saved holds outputs off on every
+    # boot until the user resumes or starts again. Resuming is safe at any cut.
+    for syncs in [1, 2]:
+        for state, then in [('startup_resume', 'idle'), ('startup_resume_failed_start', 'idle'),
+                            ('startup_resume_race', 'idle'), ('startup_resume_refusals', None),
+                            *((f'startup_resume_cut_{n}', 'cleanup_cut') for n in range(1, syncs + 2))]:
+            reboot = build / f'startup_{syncs}_{state}'
+            for scenario in [f'startup_cut_{syncs}_before_reboot', f'{state}_after_reboot',
+                             then and f'{then}_after_reboot']:
+                if scenario:
+                    subprocess.run([str(binary), scenario, str(reboot)], check=True)
+    # A saved resume must survive every restart, including one saved after the damage.
+    for damage in ['journal_lost', 'journal_changed', 'finish', 'boot']:
+        for before, states in [('resumed', ['released', 'released']), ('held', ['held', 'released']),
+                               ('other_resume', ['held', 'released'])]:
+            reboot = build / f'damaged_{damage}_{before}'
+            subprocess.run([str(binary), f'{reboot.name}_before_reboot', str(reboot)], check=True)
+            for state in states:
+                subprocess.run([str(binary), f'damaged_{state}_after_reboot', str(reboot)], check=True)
     reboot = build / 'double_reboot'
     for scenario in ['active_before_reboot', 'recover_only_after_reboot', 'recovered_active_after_reboot']:
         subprocess.run([str(binary), scenario, str(reboot)], check=True)

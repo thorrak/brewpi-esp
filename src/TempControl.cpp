@@ -29,10 +29,8 @@
 #include "PiLink.h"
 #include "TempSensor.h"
 #include "Ticks.h"
-#include "TempSensorMock.h"
 #include "EepromManager.h"
 #include "TempSensorDisconnected.h"
-#include "RotaryEncoder.h"
 #include "ChamberMode.h"
 #include "GlycolMode.h"
 #include <cmath>
@@ -149,9 +147,8 @@ void TempControl::init(){
 
 	// Do not allow heating/cooling directly after reset.
 	// A failing script + CRON + Arduino uno (which resets on serial connect) could damage the compressor
-	// For test purposes, set these to -3600 to eliminate waiting after reset
-	lastHeatTime = 0;
-	lastCoolTime = 0;
+	// lastHeatTime and lastCoolTime are 0 at startup. A factory reset also gets here, and then they must be kept:
+	// the compressor may have been running until just now.
 }
 
 
@@ -419,11 +416,22 @@ uint16_t TempControl::timeSinceIdle(){
  */
 void TempControl::loadDefaultSettings(){
     cs.setDefaults();
-#if BREWPI_EMULATE
-	setMode(Modes::beerConstant);
-#else	
 	setMode(Modes::off);
-#endif	
+}
+
+/**
+ * Replace the settings with the defaults, turn everything off, and save.
+ *
+ * Use this when a user asks for a reset. loadDefaultSettings() is the startup fallback and is not meant to save.
+ */
+void TempControl::resetSettingsToDefaults(){
+	// The defaults already have the mode set to off, so setMode() sees no change and would leave the outputs on.
+	if (extendedSettings.glycol) resetGlycolControl();
+	state = IDLE;
+	loadDefaultSettings();
+	// Apply the OFF edge before a filesystem write can delay it.
+	updateOutputs();
+	storeSettings();
 }
 
 /**
@@ -472,6 +480,16 @@ void TempControl::loadDefaultConstants(){
   // (We have the flash space to do this the less flash-conscious way)
   cc.setDefaults();
 	initFilters();
+}
+
+/**
+ * Replace the control constants with the defaults, and save.
+ *
+ * Use this when a user asks for a reset. loadDefaultConstants() is the startup fallback and does not save.
+ */
+void TempControl::resetConstantsToDefaults(){
+	loadDefaultConstants();
+	storeConstants();
 }
 
 /**
@@ -902,14 +920,21 @@ void MinTimes::storeToFilesystem() {
 }
 
 void MinTimes::loadFromFilesystem() {
-    // We start by setting the defaults, as we use them as the alternative to loaded values if the keys don't exist
-    setDefaults();
-
     JsonDocument json_doc;
     json_doc = readJsonFromFile(MinTimes::filename);
 
-	// Load the settings "default" choice from the JSON doc
-	if(json_doc[MinTimesKeys::SETTINGS_CHOICE].is<MinTimesSettingsChoice>()) settings_choice = json_doc[MinTimesKeys::SETTINGS_CHOICE];
+    // Start from the normal set for the current controller type. A custom set falls back to it for any missing times.
+    settings_choice = MIN_TIMES_DEFAULT;
+    setDefaults();
+
+    const JsonVariantConst choice = json_doc[MinTimesKeys::SETTINGS_CHOICE];
+    if(choice.is<uint8_t>() && choice.as<uint8_t>() <= MIN_TIMES_CUSTOM) settings_choice = (MinTimesSettingsChoice) choice.as<uint8_t>();
+
+    if(settings_choice != MIN_TIMES_CUSTOM) {
+        // Ignore the times in the file. They may have been saved for the other controller type, and glycol times would short cycle a compressor.
+        setDefaults();
+        return;
+    }
 
     // Load the constants from the JSON Doc
     if(json_doc[MinTimesKeys::MIN_COOL_OFF_TIME].is<uint16_t>()) MIN_COOL_OFF_TIME = json_doc[MinTimesKeys::MIN_COOL_OFF_TIME];

@@ -85,6 +85,7 @@ export class BrewPiSensor {
     child_id = "";
     calibrate_adjust = 0;
     index=-1;
+    missing = false;  // Installed, but the controller has not found it since it started
 
     convertFromBrewPi(device_spec) {
         this.chamber = device_spec.c;
@@ -95,6 +96,7 @@ export class BrewPiSensor {
         this.invert = device_spec.x;
         this.deactivated = device_spec.d;
         this.index = device_spec.i;
+        this.missing = device_spec.m === true;
         if(device_spec.a)
             this.address = device_spec.a;
         if(device_spec.r)

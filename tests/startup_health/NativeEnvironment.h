@@ -21,9 +21,9 @@ constexpr int ESP_LOG_ERROR = 0, pdPASS = 1, portMAX_DELAY = -1;
 constexpr int TEMP_FIXED_POINT_BITS = 9, C_OFFSET = 0;
 constexpr int DEVICE_DISCONNECTED_RAW = -32768;
 constexpr int DS18B20_RESOLUTION_12B = 12;
-#define BREWPI_SIMULATE 0
 #define CONFIG_LWIP_MAX_SOCKETS 16
 #define pdMS_TO_TICKS(value) (value)
+#define portNUM_PROCESSORS (Native::coreCount)
 #define ESP_ERROR_CHECK(value) assert((value) == ESP_OK)
 template <typename... T> void ignored_log(T...) {}
 #define ESP_LOGW(...) ignored_log(__VA_ARGS__)
@@ -31,6 +31,7 @@ template <typename... T> void ignored_log(T...) {}
 #define ESP_LOGE(...) ignored_log(__VA_ARGS__)
 
 struct StopLoop {};
+struct WatchdogReset {};
 namespace Native {
 uint64_t now = 1000000;
 bool failMutex = false, failBus = false, failWorker = false, failLoop = false;
@@ -41,6 +42,26 @@ bool failHttpClientList = false;
 void (*worker)(void*) = nullptr;
 void* workerArgument = nullptr;
 void (*loopTask)(void*) = nullptr;
+int coreCount = 2, loopCore = -1;
+uint64_t loopDurationUs = 0;
+
+// The ESP-IDF task watchdog as sdkconfig starts it: the idle tasks are watched,
+// a timeout only prints a warning, and the control loop is not subscribed.
+struct {
+    uint32_t timeoutMs = 5000, idleCores = 3;
+    bool panics = false, watchingLoop = false;
+    uint64_t lastFedUs = 0;
+    unsigned addFailures = 0;
+} watchdog;
+
+void advance(uint64_t microseconds) {
+    const uint64_t expires = watchdog.lastFedUs + uint64_t(watchdog.timeoutMs) * 1000;
+    now += microseconds;
+    if (watchdog.watchingLoop && watchdog.panics && now > expires) {
+        now = expires;
+        throw WatchdogReset{};
+    }
+}
 }
 struct HttpServerStub {
     void *getHandle() const { return reinterpret_cast<void*>(6); }
@@ -73,18 +94,51 @@ BaseType_t xTaskCreate(void (*task)(void*), const char*, unsigned stack, void* a
     return pdPASS;
 }
 BaseType_t xTaskCreatePinnedToCore(void (*task)(void*), const char*, unsigned stack, void*,
-                                  unsigned, TaskHandle_t*, unsigned) {
+                                  unsigned, TaskHandle_t*, BaseType_t core) {
     assert(Native::setupCalls == 1 && stack == 8192);
+    // FreeRTOS asserts here, before allocating, so an invalid core is a panic
+    // at boot and not a failure that the caller can handle.
+    assert(core >= 0 && core < Native::coreCount);
+    Native::loopCore = core;
     if (Native::failLoop) return 0;
     Native::loopTask = task;
     return pdPASS;
 }
 void vTaskDelay(unsigned milliseconds) {
-    Native::now += uint64_t(milliseconds) * 1000;
+    Native::advance(uint64_t(milliseconds) * 1000);
     if (++Native::delayCalls == Native::stopAfterDelays) throw StopLoop{};
 }
-void brewpiLoop() { ++Native::loopCalls; }
-void setup() { ++Native::setupCalls; }
+struct esp_task_wdt_config_t { uint32_t timeout_ms, idle_core_mask; bool trigger_panic; };
+esp_err_t esp_task_wdt_reconfigure(const esp_task_wdt_config_t* config) {
+    Native::watchdog.timeoutMs = config->timeout_ms;
+    Native::watchdog.idleCores = config->idle_core_mask;
+    Native::watchdog.panics = config->trigger_panic;
+    return ESP_OK;
+}
+esp_err_t esp_task_wdt_add(TaskHandle_t task) {
+    assert(task == nullptr && !Native::watchdog.watchingLoop);
+    if (Native::watchdog.addFailures) {
+        --Native::watchdog.addFailures;
+        return ESP_FAIL;
+    }
+    Native::watchdog.watchingLoop = true;
+    Native::watchdog.lastFedUs = Native::now;
+    return ESP_OK;
+}
+esp_err_t esp_task_wdt_reset() {
+    assert(Native::watchdog.watchingLoop);
+    Native::watchdog.lastFedUs = Native::now;
+    return ESP_OK;
+}
+void brewpiLoop() {
+    ++Native::loopCalls;
+    Native::advance(Native::loopDurationUs);
+}
+void setup() {
+    ++Native::setupCalls;
+    // Waiting for WiFi credentials takes minutes and must not count as a hang.
+    Native::advance(600ULL * 1000000);
+}
 esp_err_t nvs_flash_init() { return ESP_OK; }
 esp_err_t nvs_flash_erase() { return ESP_OK; }
 esp_err_t esp_netif_init() { return ESP_OK; }

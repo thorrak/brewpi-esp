@@ -260,6 +260,7 @@ void verifyFlow(JsonVariantConst installation, const char *source, double value,
 #include "controller_observation_regressions.h"
 #include "controller_checkpoint_precision_regressions.h"
 #include "upload_streaming_regressions.h"
+#include "power_cut_regressions.h"
 int main(int argc, char **argv) {
   assert(argc == 3);
   Native::root = argv[2];
@@ -281,6 +282,8 @@ int main(int argc, char **argv) {
       scenario == "upload_lost_ack_retry" || scenario == "upload_incomplete_ack_retry" ||
       scenario == "upload_large_ack_retry" || scenario == "upload_workspace_allocation_failure") {
     verifyStreamingUpload(scenario);
+  } else if (powerCutRegression(scenario)) {
+    // The matching scenario already ran while evaluating this condition.
   } else if (scenario == "history_allocation_failure" || scenario == "history_held_allocation_failure") {
     const bool held = scenario == "history_held_allocation_failure";
     WaterTest::startupHold = held;
@@ -689,7 +692,7 @@ int main(int argc, char **argv) {
     JsonDocument state;
     WaterTest::status(state);
     assert(state["startup_interrupted"] == true && state["control_owned"] == true);
-    assert(state["can_start"] == true && state["can_resume"] == false);
+    assert(state["can_start"] == true && state["can_resume"] == true);
     assert(state["upload_status"] == "not_submitted" && WaterTest::manifest.isNull());
     auto d = survey();
     d["consent"] = false;
@@ -722,6 +725,8 @@ int main(int argc, char **argv) {
     JsonDocument state;
     WaterTest::status(state);
     assert(state["can_start"] == false && state["can_resume"] == false);
+    JsonDocument release;
+    assert(!WaterTest::requestResume(release, error));
     uploadOnce();
     assert(Native::payloads.empty());
     assert(files == std::distance(std::filesystem::directory_iterator(Native::root),

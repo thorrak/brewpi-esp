@@ -107,6 +107,23 @@ describe('ExtendedSettingsStore', () => {
         expect(store.hasGlycolCoolingAlgorithm).toBe(false);
     });
 
+    it.each([
+        ['fails', () => mockGet.mockRejectedValue(new Error('network error'))],
+        ['is incomplete', () => mockGet.mockResolvedValue({ extendedSettings: { glycol: false } })],
+    ])('keeps the settings already loaded when a later load %s', async (_, breakLoad) => {
+        const loaded = responseWithAlgorithm('pulse_dose');
+        loaded.extendedSettings.glycol = true;
+        mockGet.mockResolvedValue(loaded);
+        await store.getExtendedSettings();
+        breakLoad();
+        await store.getExtendedSettings();
+        expect(store.extendedSettingsError).toBe(true);
+        expect(store.hasExtendedSettings).toBe(true);
+        expect(store.glycol).toBe(true);
+        expect(store.glycolCoolingAlgorithm).toBe('pulse_dose');
+        expect(store.MIN_COOL_OFF_TIME).toBe(fixture.minTimes.MIN_COOL_OFF_TIME);
+    });
+
     it.each(['predictive_coast', 'pulse_dose'])('saves %s with named settings', async (algorithm) => {
         await store.getExtendedSettings();
         const result = await store.setExtendedSettings({ ...expectedSettings, glycolCoolingAlgorithm: algorithm });

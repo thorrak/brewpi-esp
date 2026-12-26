@@ -38,10 +38,6 @@
 #include "ESP_BP_WiFi.h"
 #include "WaterTest.h"
 
-#if BREWPI_SIMULATE == 1
-#include "Simulator.h"
-#endif
-
 extern void handleReset();
 
 /**
@@ -166,16 +162,6 @@ void CommandProcessor::receiveCommand() {
       wifiInfo();
       break;
 
-#if BREWPI_SIMULATE == 1
-    case 'Y':
-      simulator.printSettings();
-      break;
-
-    case 'y':
-      simulator.parseSettings();
-      break;
-#endif
-
     case 'X': // Set extended settings
       processExtendedSettingsJson();
       break;
@@ -239,7 +225,7 @@ void CommandProcessor::versionInfo() {
  * \ingroup commands
  */
 void CommandProcessor::setDefaultConstants() {
-  tempControl.loadDefaultConstants();
+  tempControl.resetConstantsToDefaults();
   display.printStationaryText(); // reprint stationary text to update to right
                                  // degree unit
   sendControlConstants();        // update script with new settings
@@ -252,7 +238,7 @@ void CommandProcessor::setDefaultConstants() {
  * \ingroup commands
  */
 void CommandProcessor::setDefaultSettings() {
-  tempControl.loadDefaultSettings();
+  tempControl.resetSettingsToDefaults();
   sendControlSettings(); // update script with new settings
   logInfo(INFO_DEFAULT_SETTINGS_LOADED);
 }
@@ -471,7 +457,8 @@ void CommandProcessor::setDeviceNames() {
 
   JsonObject root = doc.as<JsonObject>();
   for (JsonPair kv : root) {
-    DeviceNameManager::setDeviceName(kv.key().c_str(), kv.value().as<const char *>());
+    if (kv.value().is<const char *>())
+      DeviceNameManager::setDeviceName(kv.key().c_str(), kv.value().as<const char *>());
   }
 
   // The probe names are used in the prometheus output, so changing the

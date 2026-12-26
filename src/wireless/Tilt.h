@@ -54,21 +54,14 @@ namespace TiltColorNames {
 
 
 #define TILT_CONNECTED_TIMEOUT       (90 * 1000 * 1000)     // Time before the sensor is considered "disconnected" (in microseconds)
+#define TILT_GRAVITY_TIMEOUT         (5 * 60 * 1000 * 1000) // Time before the last gravity is no longer reported (in microseconds)
 
 class tilt
 {
 public:
-    // tilt(const NimBLEAddress devAddress, TiltColor color_index, uint16_t temp, uint16_t grav, int16_t rssi)
-    // :deviceAddress(devAddress), color(color_index), m_lastUpdate(millis()), battery_weeks(0), 
-    // receives_battery(false), tilt_pro(false), rawTemp(temp), rawGravity(grav), hasData(true) {};
-
-    // tilt(const NimBLEAddress devAddress, TiltColor color_index)
-    // :deviceAddress(devAddress), color(color_index), m_lastUpdate(0), battery_weeks(0), 
-    // receives_battery(false), tilt_pro(false), rawTemp(0), rawGravity(0), hasData(false) {};
-
     tilt(const NimBLEAddress devAddress)
-    :deviceAddress(devAddress), color(TiltColor::TILT_COLOR_NONE), m_lastUpdate(0), battery_weeks(0), 
-    receives_battery(false), tilt_pro(false), rawTemp(0), rawGravity(0), hasData(false) {};
+    :deviceAddress(devAddress), color(TiltColor::TILT_COLOR_NONE), m_lastUpdate(0), battery_weeks(0),
+    receives_battery(false), tilt_pro(false), rawTemp(0), rawGravity(0), hasData(false), m_has_sent_197(false) {};
 
 
     void update(TiltColor color_index, uint16_t temp, uint16_t grav, uint8_t i_tx_pwr, int16_t rssi);
@@ -80,6 +73,7 @@ public:
     uint16_t getGravity();
     long_temperature getTempFixedPoint();
     bool isConnected();
+    bool hasRecentGravity();
     static TiltColor uuid_to_color_no(std::string uuid);
 
     NimBLEAddress deviceAddress;

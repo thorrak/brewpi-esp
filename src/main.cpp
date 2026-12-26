@@ -17,13 +17,8 @@
 #include "Display.h"
 #include "TempControl.h"
 #include "PiLink.h"
-#include "Menu.h"
 #include "Pins.h"
-#include "RotaryEncoder.h"
-#include "Buzzer.h"
 #include "TempSensor.h"
-#include "TempSensorMock.h"
-#include "TempSensorExternal.h"
 #include "Ticks.h"
 #include "Sensor.h"
 #include "SettingsManager.h"
@@ -41,15 +36,12 @@
 #include "RuntimeHealth.h"
 #include <atomic>
 #include <esp_system.h>
+#include <esp_task_wdt.h>
 #include <esp_heap_caps.h>
 
 #include <nvs_flash.h>
 #include <esp_netif.h>
 #include <esp_event.h>
-
-#if BREWPI_SIMULATE
-#include "Simulator.h"
-#endif
 
 /**
  * \file brewpi-esp8266.cpp
@@ -136,7 +128,6 @@ void printPrefix(ThorPrint* _logOutput, int logLevel) {
  *
  * - Start up the filesystem
  * - Initialize the display
- * - If in simulation mode, bootstrap the simulator
  * - Start the PiLink connection (either tcp socket or serial, depending on compile time configuration)
  */
 void setup()
@@ -199,12 +190,6 @@ void setup()
   bt_scanner.init();
 #endif
 
-#if BREWPI_BUZZER
-	buzzer.init();
-	buzzer.beep(2, 500);
-#endif
-
-
 	piLink.init();  // Initializes either the serial or telnet connection
 
 #ifdef EXTERN_SENSOR_ACTUATOR_SUPPORT
@@ -232,13 +217,6 @@ void setup()
 	settingsManager.loadSettings();  // Also fully loads devices
   WaterTest::tick();
 
-#if BREWPI_SIMULATE
-	simulator.step();
-	// initialize the filters with the assigned initial temp value
-	tempControl.beerSensor->init();
-	tempControl.fridgeSensor->init();
-#endif
-
 	// Once the WiFi and piLink are initialized, we want to display a screen with connection information
   display_connect_info_and_create_callback();
 
@@ -257,8 +235,6 @@ void setup()
     promServer.setup();
 #endif
 
-//	rotaryEncoder.init();
-
 	logDebug("init complete");
   rest_handler.init();
 }
@@ -273,11 +249,9 @@ void brewpiLoop()
   // Setup also calls tick once. Background work is enabled only once the real
   // control loop and sensor worker have stacks. Give a failed scanner startup
   // first access to available memory before allowing an upload to allocate it.
-#if !BREWPI_SIMULATE
   ow_scanner.retry_if_stopped(oneWirePin);
   if (ow_scanner.is_running())
-#endif
-  WaterTest::startBackgroundServices();
+    WaterTest::startBackgroundServices();
   WaterTest::tick();
 	static unsigned long lastUpdate = 0;
 	uint8_t oldState;
@@ -289,19 +263,11 @@ void brewpiLoop()
         DisplayType::init();
         DisplayType::printStationaryText();
         DisplayType::printState();
-
-        rotaryEncoder.init();
     }
 #endif
 
   if (ticks.millis() - lastUpdate >= (1000)) { //update settings every second
-    // printMem();
-
 		lastUpdate = ticks.millis();
-
-#if BREWPI_BUZZER
-		buzzer.setActive(alarm_actuator.isActive() && !buzzer.isActive());
-#endif
 
 		tempControl.updateTemperatures();
 
@@ -315,13 +281,6 @@ void brewpiLoop()
 		}
 		tempControl.updateOutputs();
 
-#if BREWPI_MENU
-		if (!WaterTest::controlOwned() && rotaryEncoder.pushed()) {
-			rotaryEncoder.resetPushed();
-			menu.pickSettingToChange();
-		}
-#endif
-
 		// update the lcd for the chamber being displayed
     display.printAll();
 	}
@@ -332,10 +291,6 @@ void brewpiLoop()
 
 #ifdef HAS_BLUETOOTH
 if(bt_scanner.scanning_failed()) {
-#ifdef ENABLE_HTTP_INTERFACE
-  // rest_handler.send_bluetooth_crash_report();
-  // TODO - Figure out if we want to keep this here
-#endif
   esp_restart();
 }
   bt_scanner.scan();        // Check/restart scan 
@@ -348,6 +303,7 @@ if(bt_scanner.scanning_failed()) {
 #ifdef ENABLE_HTTP_INTERFACE
   // The webserver is now handled asynchronously, so we don't need to call handleClient() here
   http_server.processQueuedDeviceDefinition();  // Do this in the main loop to avoid issues with blocking to read DS18b20s
+  http_server.processQueuedDisplayReinit();
   // The upstream client performs blocking HTTP. Experiment timing and immutable
   // configuration must not depend on those requests or upstream commands.
   if (!WaterTest::controlOwned()) rest_handler.process();
@@ -358,23 +314,43 @@ if(bt_scanner.scanning_failed()) {
 
 
 /**
- * \brief Main execution loop
- *
- * This dispatches to brewpiLoop(), or if we're in simulation mode simulateLoop()
+ * \brief Record that the control loop is alive, then run one pass of it
  */
 void loop() {
 	RuntimeHealth::lastLoopUs.store(esp_timer_get_time(), std::memory_order_relaxed);
 	RuntimeHealth::loopIterations.fetch_add(1, std::memory_order_relaxed);
 	RuntimeHealth::loopStarted.store(true, std::memory_order_relaxed);
-#if BREWPI_SIMULATE
-	simulateLoop();
-#else
 	brewpiLoop();
-#endif
+}
+
+// Longest time between two passes of the control loop before the board restarts.
+// A pass with nothing hung can take about 85 seconds: 51 for an upstream request
+// in which DNS and every 6 second phase only just succeed, and the rest for LCD
+// re-initialisation, saving a full device list and resetting the settings.
+static constexpr uint32_t CONTROL_LOOP_TIMEOUT_MS = 120000;
+
+/**
+ * \brief Have the task watchdog restart the board if the calling task hangs
+ *
+ * A hung control loop leaves its relays as they were. Restarting turns them off.
+ */
+static bool watchControlLoop() {
+    // The watchdog has a single timeout and panic setting for all its tasks. By
+    // default it watches the idle tasks and only prints a warning. Stop watching
+    // those, or a core that is busy for too long would restart the board as well.
+    esp_task_wdt_config_t config = {};
+    config.timeout_ms = CONTROL_LOOP_TIMEOUT_MS;
+    config.idle_core_mask = 0;
+    config.trigger_panic = true;
+    return esp_task_wdt_reconfigure(&config) == ESP_OK && esp_task_wdt_add(nullptr) == ESP_OK;
 }
 
 static void runControlLoop(void*) {
+    bool watched = false;
     for (;;) {
+        // Subscribing starts the timeout, and is retried if there was no memory for it.
+        if (watched) esp_task_wdt_reset();
+        else watched = watchControlLoop();
         loop();
         vTaskDelay(pdMS_TO_TICKS(10));
     }
@@ -407,7 +383,7 @@ extern "C" void app_main(void) {
         nullptr,
         1,
         nullptr,
-        1  // Core 1 = app core
+        portNUM_PROCESSORS - 1  // App core. The S2 only has core 0; FreeRTOS asserts on any other.
     );
     if (created != pdPASS) {
         RuntimeHealth::loopTaskFallback.store(true, std::memory_order_relaxed);

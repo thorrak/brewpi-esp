@@ -34,7 +34,7 @@ void load_tilt_from_advert(const NimBLEAdvertisedDevice* advertisedDevice);
 /** Handles callbacks when advertisments are received */
 class ScanCallbacks: public NimBLEScanCallbacks {
     void onResult(const NimBLEAdvertisedDevice* advertisedDevice) {
-        bt_scanner.last_detected_device_at = esp_timer_get_time();
+        bt_scanner.last_detected_device_at.store(esp_timer_get_time(), std::memory_order_relaxed);
         // Inkbird IBS-TH2 (sps) and Inkbird IBS-TH1 (tps)
         if((advertisedDevice->getName().rfind("sps",0) == 0 || advertisedDevice->getName().rfind("tps",0) == 0) && advertisedDevice->getManufacturerData().length() == 9) {
             // Log.verbose("Advertised Device: %s \r\n", advertisedDevice->toString().c_str());
@@ -158,9 +158,7 @@ void load_tilt_from_advert(const NimBLEAdvertisedDevice* advertisedDevice)
 btScanner::btScanner()
 {
     shouldRun = false;
-    m_last_inkbird_purge_at = 0;
-    m_last_tilt_purge_at = 0;
-    last_detected_device_at = esp_timer_get_time();
+    last_detected_device_at = 0;
 }
 
 void btScanner::init()
@@ -193,14 +191,6 @@ bool btScanner::scan()
         return true; //Scan successfully started.
     return false;  //Scan failed to start
 }
-
-void btScanner::stop_scan()
-{
-    shouldRun = false;
-    NimBLEDevice::getScan()->stop();
-    NimBLEDevice::getScan()->clearResults();
-}
-
 
 inkbird* btScanner::get_inkbird(const NimBLEAddress devAddress)
 {
@@ -255,44 +245,17 @@ tilt* btScanner::get_or_create_tilt(const NimBLEAddress devAddress)
     return get_tilt(devAddress);  // We specifically want to access the object as referenced in the list
 }
 
-// void btScanner::purge_stale_inkbirds()
-// {
-//     // Check if we've passed the threshhold to purge devices
-//     if(esp_timer_get_time() < (1000 * BT_SCANNER_INKBIRD_PURGE_TIME + m_last_inkbird_purge_at))
-//         return;
-
-//     // We've passed the threshhold. Loop through devices and purge as appropriate
-//     for(inkbird & ib : lInkbirds) {
-//         if(esp_timer_get_time() > (ib.m_lastUpdate + (BT_SCANNER_INKBIRD_PURGE_TIME * 1000) ))
-//         {
-//             lInkbirds.remove(ib);
-//         }
-//     }
-//     m_last_inkbird_purge_at = esp_timer_get_time();
-// }
-
-// void btScanner::purge_stale_tilts()
-// {
-//     // Check if we've passed the threshhold to purge devices
-//     if(esp_timer_get_time() < (1000 * BT_SCANNER_TILT_PURGE_TIME + m_last_tilt_purge_at))
-//         return;
-
-//     // We've passed the threshhold. Loop through devices and purge as appropriate
-//     for(tilt & th : lTilts) {
-//         if(esp_timer_get_time() > (ib.m_lastUpdate + (BT_SCANNER_TILT_PURGE_TIME * 1000) ))
-//         {
-//             lTilts.remove(ib);
-//         }
-//     }
-//     m_last_tilts_purge_at = esp_timer_get_time();
-// }
-
-
+// The radio can lock up without reporting an error, so silence after having heard a device counts as a failure.
+// Silence alone does not: there may simply be no Bluetooth device in range.
 bool btScanner::scanning_failed() {
+    const uint64_t last_detected = last_detected_device_at.load(std::memory_order_relaxed);
+    if (last_detected == 0)
+        return false;
+
     uint64_t now=esp_timer_get_time();
-    if (now > last_detected_device_at && now - last_detected_device_at > SCAN_FAIL_THRESHHOLD) {
+    if (now > last_detected && now - last_detected > SCAN_FAIL_THRESHHOLD) {
         // TODO - Come back and replace this with thorlog call
-        printf("Scanning failed - now is %llu, last detected device at %llu\r\n", now, last_detected_device_at);
+        printf("Scanning failed - now is %llu, last detected device at %llu\r\n", (unsigned long long)now, (unsigned long long)last_detected);
         return true;
     }
     return false;

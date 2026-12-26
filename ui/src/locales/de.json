@@ -119,6 +119,8 @@
       "change_mode_header": "Ändern des Steuerungsmodus",
       "beer_profile_switch_warning": "Der Controller befindet sich derzeit im Bierprofilmodus, was bedeutet, dass er andernorts verwaltet wird. Modusänderungen hier können das Bierprofil unterbrechen oder beim nächsten Synchronisieren zurück in den Bierprofilmodus überschrieben werden.",
       "set_point_header": "Sollwert",
+      "set_point_invalid": "Geben Sie den Sollwert als Zahl mit Dezimalpunkt ein, zum Beispiel 20.5.",
+      "set_point_out_of_range": "Geben Sie einen Sollwert von {min} bis {max} °{unit} ein.",
       "set_mode": "Modus festlegen",
       "update_failed": "Aktualisierung fehlgeschlagen",
       "update_failed_msg": "Kann keine Verbindung zum Controller herstellen oder das Update wurde abgelehnt. Bitte überprüfen Sie die bereitgestellten Informationen und versuchen Sie das Update erneut.",
@@ -163,7 +165,8 @@
     "refresh_devices_long": "Geräte aktualisieren",
     "refresh_devices_short": "Aktualisieren",
     "pin_device_number": "Pin {pin_number}",
-    "inkbird_external_probe": "Externe Sonde"
+    "inkbird_external_probe": "Externe Sonde",
+    "not_detected": "Nicht erkannt"
   },
   "upstream_settings": {
     "fermentrack_settings": "Fermentrack-Einstellungen",
@@ -204,6 +207,8 @@
   "extended_settings": {
     "controller_settings": "Controller-Einstellungen",
     "controller_settings_msg": "Controller-weite Einstellungen, die den Betrieb beeinflussen",
+    "load_failed": "Einige Einstellungen konnten nicht vom Controller geladen werden und können daher noch nicht geändert werden. Bitte überprüfen Sie die Verbindung und versuchen Sie es erneut.",
+    "retry_load": "Erneut versuchen",
     "rotate_tft": "TFT drehen",
     "rotate_tft_desc": "(Dreht ein TFT-Display, wenn es derzeit auf dem Kopf steht)",
     "reset_screen_on_pin": "Bildschirm zurücksetzen bei Pin-Umschaltung",

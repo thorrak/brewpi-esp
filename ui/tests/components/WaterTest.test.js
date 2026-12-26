@@ -64,7 +64,9 @@ describe('water-test setup and resume UI', () => {
         expect(html).toContain('<fieldset');
         expect(html).toContain('id="fermenter-capacity"');
         expect(html).toContain('id="water-volume"');
-        expect(html.match(/step="any"/g)).toHaveLength(3);
+        // The flow input appears only once a flow source is chosen.
+        expect(html.match(/step="any"/g)).toHaveLength(2);
+        expect((await render('', { flowSource: 'measured_at_fermenter' })).match(/step="any"/g)).toHaveLength(3);
         expect(html).not.toContain('notice-warning');
         expect(html).toContain('10 seconds');
         expect(html).toContain('up to 30 minutes');
@@ -189,7 +191,7 @@ describe('water-test setup and resume UI', () => {
     it.each([true, false])('offers interrupted-start setup with live preflight ready=%s while showing held-off control', async (ready) => {
         Object.assign(waterTest.status, {
             test_id: null, active: false, control_owned: true, startup_interrupted: true,
-            can_start: ready, can_resume: false, reason: 'Setup was interrupted before the test began. Start a new test when ready.',
+            can_start: ready, can_resume: true, reason: 'Setup was interrupted before the test began. Resume normal control or start a new test.',
         });
         waterTest.status.preflight.reason = ready ? '' : 'Waiting for a fresh valid beer probe reading.';
         const html = await render();
@@ -199,17 +201,18 @@ describe('water-test setup and resume UI', () => {
         expect(html).toContain(i18n.global.t('water_test.prepare_title'));
         expect(html).toContain('id="water-volume"');
         expect(/<fieldset[^>]*disabled/.test(html)).toBe(!ready);
-        expect(html).not.toContain(i18n.global.t('water_test.resume'));
+        // Resume must not depend on the new test's preflight.
+        expect(html).toMatch(/<button(?![^>]*disabled)[^>]*>Resume saved temperature control<\/button>/);
         expect(html).not.toContain(i18n.global.t('water_test.restored'));
         if (!ready) expect(html).toContain(waterTest.status.preflight.reason);
     });
 
-    it('offers three flow choices after the bath question, with pump rating selected by default', async () => {
+    it('offers three flow choices after the bath question, with none selected by default', async () => {
         const html = await render();
         expect(html.indexOf('id="flow-question"')).toBeGreaterThan(html.indexOf('name="glycol-source"'));
         expect(html.match(/name="flow-source"/g)).toHaveLength(3);
-        expect(html).toMatch(/name="flow-source"[^>]*value="pump_rating"[^>]*checked/);
-        expect(html).toContain('id="glycol-flow"');
+        expect(html).not.toMatch(/name="flow-source"[^>]*checked/);
+        expect(html).not.toContain('id="glycol-flow"');
         expect(html).not.toContain('id="flow-unit-warning"');
         const unknown = await render('', { flowSource: 'unknown' });
         expect(unknown).not.toContain('id="glycol-flow"');
@@ -404,7 +407,7 @@ describe('water-test page lifecycle', () => {
 
     it('matches flow units to volume units while the current flow entry is blank, including after deletion', async () => {
         const page = mount();
-        expect(page.form.flowSource).toBe('pump_rating');
+        expect(page.form.flowSource).toBe('');
         expect(page.form.flowValue).toBe('');
         expect(page.form.flowUnit).toBe('us_gpm');
         page.changeVolumeUnit('l');
@@ -427,9 +430,9 @@ describe('water-test page lifecycle', () => {
     it.each([1.25, 0])('preserves an entered flow value of %s and its units when volume units change', async (flowValue) => {
         const page = mount();
         expect(page.form.flowUnit).toBe('us_gpm');
-        page.form.flowValue = flowValue;
         page.form.flowSource = 'pump_rating';
         await nextTick();
+        page.form.flowValue = flowValue;
         page.changeVolumeUnit('l');
         expect(page.form.flowValue).toBe(flowValue);
         expect(page.form.flowUnit).toBe('us_gpm');

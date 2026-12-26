@@ -32,32 +32,6 @@
                     </DialogTitle>
 
                     <!-- Not using the listbox, as it gets hidden by the modal -->
-<!--                    <Listbox as="div" v-model="new_function">-->
-<!--                      <ListboxLabel class="block text-sm font-medium text-gray-700">Device Function</ListboxLabel>-->
-<!--                      <div class="relative mt-1">-->
-<!--                        <ListboxButton class="relative w-full cursor-default rounded-md border border-gray-300 bg-white py-2 pl-3 pr-10 text-left shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 sm:text-sm">-->
-<!--                          <span class="block truncate">{{ DeviceFunctions[new_function] }}</span>-->
-<!--                          <span class="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-2">-->
-<!--                            <ChevronUpDownIcon class="h-5 w-5 text-gray-400" aria-hidden="true" />-->
-<!--                          </span>-->
-<!--                        </ListboxButton>-->
-
-<!--                        <transition leave-active-class="transition ease-in duration-100" leave-from-class="opacity-100" leave-to-class="opacity-0">-->
-<!--                          <ListboxOptions class="absolute z-10 mt-1 max-h-60 w-full overflow-auto rounded-md bg-white py-1 text-base shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none sm:text-sm">-->
-<!--                            <ListboxOption as="template" v-for="valid_function in sensor.valid_functions()" :key="valid_function.id" :value="valid_function.id" v-slot="{ active, selected }">-->
-<!--                              <li :class="[active ? 'text-white bg-indigo-600' : 'text-gray-900', 'relative cursor-default select-none py-2 pl-3 pr-9']">-->
-<!--                                <span :class="[selected ? 'font-semibold' : 'font-normal', 'block truncate']">{{ valid_function.function_name }}</span>-->
-
-<!--                                <span v-if="selected" :class="[active ? 'text-white' : 'text-indigo-600', 'absolute inset-y-0 right-0 flex items-center pr-4']">-->
-<!--                                  <CheckIcon class="h-5 w-5" aria-hidden="true" />-->
-<!--                                </span>-->
-<!--                              </li>-->
-<!--                            </ListboxOption>-->
-<!--                          </ListboxOptions>-->
-<!--                        </transition>-->
-<!--                      </div>-->
-<!--                    </Listbox>-->
-
                     <div>
                       <label for="device_function" class="block text-sm font-medium text-gray-700">{{ $t("sensors.assign_sensor_modal.device_function") }}</label>
                       <select id="device_function" name="device_function" v-model="new_function" class="mt-1 block w-full rounded-md border-gray-300 py-2 pl-3 pr-10 text-base focus:border-indigo-500 focus:outline-none focus:ring-indigo-500 sm:text-sm">
@@ -87,7 +61,7 @@
                           v-if="new_function === 5 || new_function === 6 || new_function === 9">
                       <label for="calibration" class="absolute -top-2 left-2 -mt-px inline-block px-1 bg-white text-xs font-medium text-gray-900">{{ $t("sensors.assign_sensor_modal.calibration_offset_header") }}</label>
                       <input type="text" ref="calibration" v-model="new_calibration" id="calibration" class="border-0 p-0 text-gray-900 placeholder-gray-500 focus:ring-0 sm:text-sm flex-1" placeholder="0.0" />
-                      <span class="flex-none w-auto min-w-max max-w-max">&deg; C <!-- TODO - Convert to/from celsius using Javascript --></span>
+                      <span class="flex-none w-auto min-w-max max-w-max">&deg; {{ calibration_unit }}</span>
                     </div>
                     <!-- Calibration Warning -->
                     <span v-if="new_function === 5 || new_function === 6 || new_function === 9" class="flex-none w-auto min-w-max max-w-max" v-html="$t('sensors.assign_sensor_modal.calibration_offset_rounding_note')"></span>
@@ -189,15 +163,13 @@ import {
   Dialog,
   DialogOverlay,
   DialogTitle,
-  Listbox, ListboxButton,
-  ListboxLabel, ListboxOption, ListboxOptions,
   TransitionChild,
   TransitionRoot,
   Switch,
   SwitchGroup,
   SwitchLabel,
 } from '@headlessui/vue'
-import { CheckIcon, NoSymbolIcon, ChevronUpDownIcon, CogIcon, ExclamationTriangleIcon } from '@heroicons/vue/24/outline'
+import { CheckIcon, NoSymbolIcon, CogIcon, ExclamationTriangleIcon } from '@heroicons/vue/24/outline'
 import FormErrorMsg from "@/components/generic/FormErrorMsg.vue";
 import { useBrewPiSensorStore } from "@/stores/BrewPiSensorStore";
 import { useTempControlStore } from "@/stores/TempControlStore";
@@ -208,11 +180,6 @@ import { deviceFunctionLabel } from "@/mixins/BrewPiSensor";
 export default {
   name: "AssignSensorModal",
   components: {
-    ListboxOption,
-    ListboxOptions,
-    ListboxButton,
-    ListboxLabel,
-    Listbox,
     Dialog,
     DialogOverlay,
     DialogTitle,
@@ -222,7 +189,6 @@ export default {
     CogIcon,
     CheckIcon,
     NoSymbolIcon,
-    ChevronUpDownIcon,
     ExclamationTriangleIcon,
     Switch,
     SwitchGroup,
@@ -232,12 +198,10 @@ export default {
   setup() {
     const isOpen = ref(false);
     const alertOpen = ref(false);
-    const updateSuccessful = ref(false);
 
     return {
       isOpen,
       alertOpen,
-      updateSuccessful,
       ExtendedSettingsStore: useExtendedSettingsStore(),
       deviceFunctionLabel,
       BrewPiSensorStore: useBrewPiSensorStore(),  // Updated in ConfigSensorsActuators.vue
@@ -257,20 +221,39 @@ export default {
       required: true,
     },
   },
+  computed: {
+    // The controller reads and reports calibration in the unit it displays. Blank until that is known.
+    calibration_unit() {
+      return ['C', 'F'].includes(this.TempControlStore.tempFormat) ? this.TempControlStore.tempFormat : '';
+    },
+  },
   methods: {
+    // Returns a message if the controller cannot store this calibration offset
+    calibrationError: function(calibration) {
+      if(!this.calibration_unit)
+        return `The temperature unit is not known yet. Please try again in a few seconds`;
+
+      // The controller stores sixteenths of a degree C in one signed byte
+      let sixteenths = Math.round(calibration * 16 * (this.calibration_unit === 'F' ? 5 / 9 : 1));
+      if(sixteenths >= -128 && sixteenths <= 127)
+        return "";
+      let range = this.calibration_unit === 'F' ? '-14.4 and 14.2' : '-8 and 7.9';
+      return `Calibration offset must be a number between ${range} degrees ${this.calibration_unit}`;
+    },
+
     // submit the form to our backend api
     submitForm: function() {
 
-      let calibration_sendable = parseFloat(this.new_calibration);
+      // Number() would read a blank as 0
+      let calibration_text = String(this.new_calibration).trim();
+      let calibration_sendable = calibration_text === "" ? NaN : Number(calibration_text);
       let function_sendable = parseInt(this.new_function);
+      let is_temp_sensor = function_sendable === 5 || function_sendable === 6 || function_sendable === 9;
 
       // Validate the information in the form
-      this.form_error_message = "";
-
-      if(calibration_sendable <= -10 || calibration_sendable >= 10) {
-        this.form_error_message = `Calibration offset must be between -10 and 10 degrees`;
+      this.form_error_message = is_temp_sensor ? this.calibrationError(calibration_sendable) : "";
+      if(this.form_error_message)
         return;
-      }
 
       // Pre-populate the device definition with the starting values
       let device_definition = this.$props.sensor.convertToBrewPi();
@@ -281,7 +264,7 @@ export default {
         device_definition.x = this.new_invert;
 
       // Update the calibration, but only if it's a temperature sensor
-      if(function_sendable === 5 || function_sendable === 6 || function_sendable === 9)
+      if(is_temp_sensor)
         device_definition.j = calibration_sendable;
 
       if(device_definition.i === -1) {
@@ -301,7 +284,6 @@ export default {
             await new Promise(resolve => setTimeout(resolve, 3000));
             this.alertOpen = true;
             loader.hide();
-            this.updateSuccessful = this.BrewPiSensorStore.deviceUpdateError;
           }
       );
     },

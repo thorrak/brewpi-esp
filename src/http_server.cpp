@@ -17,10 +17,12 @@
 #include "resetreasons.h"
 #include "http_server.h"
 #include "TempControl.h"
+#include "Display.h"
 #include "JsonMessages.h"
 #include "DeviceManager.h"
 #include "JsonKeys.h"
 #include "rest/rest_send.h"
+#include "SettingLoader.h"
 #include "EepromManager.h"
 #include "SettingsManager.h"
 #include "ESP_BP_WiFi.h"
@@ -294,17 +296,47 @@ bool processDeviceUpdateJson(const JsonDocument& json, bool triggerUpstreamUpdat
         default:
             break;
     }
-    http_server.dev = DeviceManager::readJsonIntoDeviceDef(json);
-    http_server.device_definition_update_requested = true;
+    return http_server.queueDeviceDefinition(DeviceManager::readJsonIntoDeviceDef(json));
+}
+
+
+/**
+ * \brief Hand a device definition to the control loop
+ *
+ * \return False if too many are still waiting to be processed
+ */
+bool httpServer::queueDeviceDefinition(const DeviceDefinition& definition) {
+    const uint32_t queued = definitions_queued;
+    if(queued - definitions_processed >= DEFINITION_QUEUE_SIZE) {
+        Log.warning("Device definition refused - too many are waiting.\r\n");
+        return false;
+    }
+    queued_definitions[queued % DEFINITION_QUEUE_SIZE] = definition;
+    definitions_queued = queued + 1;
     return true;
 }
 
 
 void httpServer::processQueuedDeviceDefinition() {
     if (WaterTest::controlOwned()) return;
-    if(device_definition_update_requested) {
-        deviceManager.updateDeviceDefinition(dev);
-        device_definition_update_requested = false;
+    if(deviceDefinitionPending()) {
+        // Counted afterwards, so it stays pending until it has been applied
+        deviceManager.updateDeviceDefinition(queued_definitions[definitions_processed % DEFINITION_QUEUE_SIZE]);
+        definitions_processed++;
+    }
+}
+
+
+/**
+ * \brief Set the display up again after a change to its settings
+ *
+ * The control loop is the only task that may draw.
+ */
+void httpServer::processQueuedDisplayReinit() {
+    if(lcd_reinit_rqd.exchange(false)) {
+        display.init();
+        display.printStationaryText();
+        display.printState();
     }
 }
 
@@ -340,61 +372,57 @@ void httpServer::processQueuedActions() {
 
 
 bool processUpdateModeJson(const JsonDocument& json, bool triggerUpstreamUpdate) {
-    uint8_t failCount = 0;
-    bool saveSettings = false;
+    // Check the whole request before changing anything, so that a refused one
+    // has no effect.
+    if (!json.is<JsonObjectConst>()) return false;
 
     // Temperature Control Mode
-    if(json[ModeUpdateKeys::mode].is<const char *>()) {
-        if (strlen(json[ModeUpdateKeys::mode]) == 1) {
-            char new_mode = json[ModeUpdateKeys::mode].as<const char *>()[0];
-            if (new_mode == Modes::fridgeConstant || new_mode == Modes::beerConstant || new_mode == Modes::beerProfile ||
-                new_mode == Modes::off || new_mode == Modes::test) {
-                if(new_mode != tempControl.getMode()) {
-                    tempControl.setMode(new_mode);
-                    Log.notice("Settings update, [newMode]:(%c) applied.\r\n", new_mode);
-                    saveSettings = true;
-                } else {
-                    Log.notice("Settings update, [newMode]:(%c) NOT applied - no change.\r\n", new_mode);
-                }
-            } else {
-                Log.warning("Settings update error, [newMode]:(%c) not valid.\r\n", new_mode);
-                failCount++;
-            }
+    char new_mode = tempControl.getMode();
+    if(!json[ModeUpdateKeys::mode].isUnbound()) {
+        const char* requested = json[ModeUpdateKeys::mode].as<const char*>();
+        if (!requested || strlen(requested) != 1) {
+            Log.warning("Settings update error, [newMode] not a valid type.\r\n");
+            return false;
+        }
+        new_mode = requested[0];
+        if (new_mode != Modes::fridgeConstant && new_mode != Modes::beerConstant && new_mode != Modes::beerProfile &&
+            new_mode != Modes::off && new_mode != Modes::test) {
+            Log.warning("Settings update error, [newMode]:(%c) not valid.\r\n", new_mode);
+            return false;
+        }
+    }
+
+    // Set Point. The other modes don't take one, so theirs is ignored. Without
+    // one the mode keeps its current setpoint, which may be unset.
+    const JsonVariantConst setpoint = json[ModeUpdateKeys::setpoint];
+    const bool updateSetpoint = !setpoint.isUnbound() &&
+        (new_mode == Modes::fridgeConstant || new_mode == Modes::beerConstant);
+    temperature newTemp;
+    if(updateSetpoint) {
+        char setpointText[16];
+        if(!SettingLoader::settingText(setpoint, 1, setpointText, sizeof(setpointText)) ||
+           !SettingLoader::parseSetpoint(setpointText, newTemp)) {
+            Log.warning("Settings update error, [setpoint] is not a temperature that can be set.\r\n");
+            return false;
+        }
+    }
+
+    if(new_mode != tempControl.getMode()) {
+        tempControl.setMode(new_mode);
+        Log.notice("Settings update, [newMode]:(%c) applied.\r\n", new_mode);
+    }
+
+    if(updateSetpoint) {
+        // Glycol mode runs Fridge Constant as Beer Constant
+        if(tempControl.getMode() == Modes::fridgeConstant) {
+            tempControl.setFridgeTemp(newTemp);
         } else {
-            Log.warning("Settings update error, [newMode]:(%s) not a valid type.\r\n", json[ModeUpdateKeys::mode].as<const char*>());
-            failCount++;
+            tempControl.setBeerTemp(newTemp);
         }
     }
 
-    // Set Point
-    if(json[ModeUpdateKeys::setpoint].is<double>()) {
-        if(tempControl.getMode() != Modes::fridgeConstant && tempControl.getMode() != Modes::beerConstant && tempControl.getMode() != Modes::beerProfile) {
-            Log.info("Settings update error, [setpoint]:(%s) current mode (%c) does not take a setpoint.\r\n", json[ModeUpdateKeys::setpoint].as<const char*>(), tempControl.getMode());
-        } else {
-            char modeString[7];
-            snprintf(modeString, 7, "%.1f", json[ModeUpdateKeys::setpoint].as<double>());
-            temperature newTemp = stringToTemp(modeString);
-
-            if(tempControl.getMode() == Modes::fridgeConstant) {
-                tempControl.setFridgeTemp(newTemp);
-                saveSettings = true;
-            } else if(tempControl.getMode() == Modes::beerConstant || tempControl.getMode() == Modes::beerProfile) {
-                tempControl.setBeerTemp(newTemp);
-                saveSettings = true;
-            } else {
-                Log.error("Settings update error, [setpoint]:(%s) current mode (%c) does not take a setpoint (should never be reached).\r\n", modeString, tempControl.getMode());
-            }
-        }
-    }
-
-    if (failCount) {
-        Log.error("Error: Invalid upstream configuration.\r\n");
-    } else {
-        if(saveSettings == true) {
-            // TODO - Force upstream cascade/send
-        }
-    }
-    return failCount == 0;
+    // TODO - Force upstream cascade/send
+    return true;
 }
 
 
@@ -439,10 +467,15 @@ bool processExtendedSettingsJson(const JsonDocument& json, bool triggerUpstreamU
         }
     }
 
+    // The setters for the display settings draw, which only the control loop may
+    // do. Change the settings here and have the loop set the display up again.
+    bool reinitDisplay = false;
+
     // Large TFT flag
     if(json[ExtendedSettingsKeys::largeTFT].is<bool>()) {
         if(extendedSettings.largeTFT != json[ExtendedSettingsKeys::largeTFT].as<bool>()) {
-            extendedSettings.setLargeTFT(json[ExtendedSettingsKeys::largeTFT].as<bool>());
+            extendedSettings.largeTFT = json[ExtendedSettingsKeys::largeTFT].as<bool>();
+            reinitDisplay = true;
             saveSettings = true;
         }
     }
@@ -450,7 +483,8 @@ bool processExtendedSettingsJson(const JsonDocument& json, bool triggerUpstreamU
     // Invert TFT Flag
     if(json[ExtendedSettingsKeys::invertTFT].is<bool>()) {
         if(extendedSettings.invertTFT != json[ExtendedSettingsKeys::invertTFT].as<bool>()) {
-            extendedSettings.setInvertTFT(json[ExtendedSettingsKeys::invertTFT].as<bool>());
+            extendedSettings.invertTFT = json[ExtendedSettingsKeys::invertTFT].as<bool>();
+            reinitDisplay = true;
             saveSettings = true;
         }
     }
@@ -458,11 +492,12 @@ bool processExtendedSettingsJson(const JsonDocument& json, bool triggerUpstreamU
     // Reset Screen on Pin Toggle Flag
     if(json[ExtendedSettingsKeys::resetScreenOnPin].is<bool>()) {
         if(extendedSettings.resetScreenOnPin != json[ExtendedSettingsKeys::resetScreenOnPin].as<bool>()) {
-            extendedSettings.setResetScreenOnPin(json[ExtendedSettingsKeys::resetScreenOnPin].as<bool>());
+            extendedSettings.resetScreenOnPin = json[ExtendedSettingsKeys::resetScreenOnPin].as<bool>();
             saveSettings = true;
         }
     }
 
+    if(reinitDisplay) http_server.lcd_reinit_rqd = true;
 
 #ifdef HAS_BLUETOOTH
     // Tilt Gravity Sensor
@@ -554,10 +589,61 @@ bool processExtendedSettingsJson(const JsonDocument& json, bool triggerUpstreamU
 
 
 bool processControlConstantsJson(const JsonDocument& json, bool triggerUpstreamUpdate) {
-    uint8_t failCount = 0;
     bool saveSettings = false;
 
-    // Validate all supplied heating constants before changing live settings.
+    // Validate everything supplied before changing live settings, so that a
+    // refused update has no effect. Omitted keys are unchanged.
+    if (!json.is<JsonObjectConst>()) return false;
+
+    struct NumberUpdate {
+        const char* key;
+        temperature ControlConstants::* field;
+        bool (*parse)(const char* text, temperature& value);
+        uint8_t decimals;
+    };
+    const NumberUpdate numberUpdates[] = {
+        {"tempSetMin", &ControlConstants::tempSettingMin, parseTemp, 1},
+        {"tempSetMax", &ControlConstants::tempSettingMax, parseTemp, 1},
+        {"Kp", &ControlConstants::Kp, parseFixedPoint, 3},
+        {"Ki", &ControlConstants::Ki, parseFixedPoint, 3},
+        {"Kd", &ControlConstants::Kd, parseFixedPoint, 3},
+        {"pidMax", &ControlConstants::pidMax, parseTempDiff, 1},
+        {"iMaxErr", &ControlConstants::iMaxError, parseTempDiff, 1},
+        {"idleRangeH", &ControlConstants::idleRangeHigh, parseTempDiff, 1},
+        {"idleRangeL", &ControlConstants::idleRangeLow, parseTempDiff, 1},
+        {"heatTargetH", &ControlConstants::heatingTargetUpper, parseTempDiff, 1},
+        {"heatTargetL", &ControlConstants::heatingTargetLower, parseTempDiff, 1},
+        {"coolTargetH", &ControlConstants::coolingTargetUpper, parseTempDiff, 1},
+        {"coolTargetL", &ControlConstants::coolingTargetLower, parseTempDiff, 1},
+    };
+    for (const auto& update : numberUpdates) {
+        const JsonVariantConst input = json[update.key];
+        if (!input.isUnbound() && (!input.is<double>() || !std::isfinite(input.as<double>()))) {
+            Log.warning("Invalid [%s] received: expected a number.\r\n", update.key);
+            return false;
+        }
+    }
+    for (const char* key : {"maxHeatTimeForEst", "maxCoolTimeForEst"}) {
+        if (!json[key].isUnbound() && !json[key].is<uint16_t>()) {
+            Log.warning("Invalid [%s] received.\r\n", key);
+            return false;
+        }
+    }
+    for (const char* key : {"fridgeFastFilt", "fridgeSlowFilt", "fridgeSlopeFilt",
+                            "beerFastFilt", "beerSlowFilt", "beerSlopeFilt"}) {
+        if (!json[key].isUnbound() && !json[key].is<uint8_t>()) {
+            Log.warning("Invalid [%s] received.\r\n", key);
+            return false;
+        }
+    }
+    // These are reported as 1 and 0, so accept numbers as well
+    for (const char* key : {"lah", "hs"}) {
+        if (!json[key].isUnbound() && !json[key].is<bool>() && !json[key].is<uint8_t>()) {
+            Log.warning("Invalid [%s] received.\r\n", key);
+            return false;
+        }
+    }
+
     // Keep the signed derivative gain (the default KdHeat is negative), but
     // reject values that cannot fit the controller's fixed-point fields.
     struct HeatingConstantUpdate {
@@ -574,11 +660,13 @@ bool processControlConstantsJson(const JsonDocument& json, bool triggerUpstreamU
         {ControlConstantsKeys::pidMaxHeat, &ControlConstants::pidMax_heat, true},
     };
     char requestedTempFormat = tempControl.cc.tempFormat;
-    if (json["tempFormat"].is<const char*>()) {
+    if (!json["tempFormat"].isUnbound()) {
         const char* format = json["tempFormat"].as<const char*>();
-        if (strcmp(format, "C") == 0 || strcmp(format, "F") == 0) {
-            requestedTempFormat = format[0];
+        if (!format || (strcmp(format, "C") != 0 && strcmp(format, "F") != 0)) {
+            Log.warning("Invalid [tempFormat] received.\r\n");
+            return false;
         }
+        requestedTempFormat = format[0];
     }
     for (auto& update : heatingUpdates) {
         JsonVariantConst input = json[update.key];
@@ -605,167 +693,21 @@ bool processControlConstantsJson(const JsonDocument& json, bool triggerUpstreamU
         update.supplied = true;
     }
 
-    // Temperature Format
-    if(json["tempFormat"].is<const char *>()) {
-        const char* formatStr = json["tempFormat"].as<const char *>();
-        if(strlen(formatStr) == 1) {
-            char format = formatStr[0];
-            if(format == 'C' || format == 'F') {
-                if(tempControl.cc.tempFormat != format) {
-                    tempControl.cc.tempFormat = format;
-                    saveSettings = true;
-                    Log.notice("Settings update, [tempFormat]:(%c) applied.\r\n", format);
-                }
-            } else {
-                Log.warning("Invalid [tempFormat]:(%c) received.\r\n", format);
-                failCount++;
-            }
-        } else {
-            Log.warning("Invalid [tempFormat]:(%s) received (wrong length).\r\n", formatStr);
-            failCount++;
-        }
+    // Temperature Format. The temperatures below are in the new one.
+    if(tempControl.cc.tempFormat != requestedTempFormat) {
+        tempControl.cc.tempFormat = requestedTempFormat;
+        saveSettings = true;
+        Log.notice("Settings update, [tempFormat]:(%c) applied.\r\n", requestedTempFormat);
     }
 
-    if(json["tempSetMin"].is<double>()) {
-        char tempStr[8];
-        snprintf(tempStr, sizeof(tempStr), "%.1f", json["tempSetMin"].as<double>());
-        temperature newTemp = stringToTemp(tempStr);
-        if(tempControl.cc.tempSettingMin != newTemp) {
-            tempControl.cc.tempSettingMin = newTemp;
+    for (const auto& update : numberUpdates) {
+        char valStr[16];
+        temperature newVal;
+        if (SettingLoader::settingText(json[update.key], update.decimals, valStr, sizeof(valStr)) &&
+            update.parse(valStr, newVal) && tempControl.cc.*(update.field) != newVal) {
+            tempControl.cc.*(update.field) = newVal;
             saveSettings = true;
-            Log.notice("Settings update, [tempSetMin]:(%s) applied.\r\n", tempStr);
-        }
-    }
-
-    if(json["tempSetMax"].is<double>()) {
-        char tempStr[8];
-        snprintf(tempStr, sizeof(tempStr), "%.1f", json["tempSetMax"].as<double>());
-        temperature newTemp = stringToTemp(tempStr);
-        if(tempControl.cc.tempSettingMax != newTemp) {
-            tempControl.cc.tempSettingMax = newTemp;
-            saveSettings = true;
-            Log.notice("Settings update, [tempSetMax]:(%s) applied.\r\n", tempStr);
-        }
-    }
-
-    if(json["Kp"].is<double>()) {
-        char valStr[8];
-        snprintf(valStr, sizeof(valStr), "%.3f", json["Kp"].as<double>());
-        temperature newVal = stringToFixedPoint(valStr);
-        if(tempControl.cc.Kp != newVal) {
-            tempControl.cc.Kp = newVal;
-            saveSettings = true;
-            Log.notice("Settings update, [Kp]:(%s) applied.\r\n", valStr);
-        }
-    }
-
-    if(json["Ki"].is<double>()) {
-        char valStr[8];
-        snprintf(valStr, sizeof(valStr), "%.3f", json["Ki"].as<double>());
-        temperature newVal = stringToFixedPoint(valStr);
-        if(tempControl.cc.Ki != newVal) {
-            tempControl.cc.Ki = newVal;
-            saveSettings = true;
-            Log.notice("Settings update, [Ki]:(%s) applied.\r\n", valStr);
-        }
-    }
-
-    if(json["Kd"].is<double>()) {
-        char valStr[8];
-        snprintf(valStr, sizeof(valStr), "%.3f", json["Kd"].as<double>());
-        temperature newVal = stringToFixedPoint(valStr);
-        if(tempControl.cc.Kd != newVal) {
-            tempControl.cc.Kd = newVal;
-            saveSettings = true;
-            Log.notice("Settings update, [Kd]:(%s) applied.\r\n", valStr);
-        }
-    }
-
-    if(json["pidMax"].is<double>()) {
-        char valStr[8];
-        snprintf(valStr, sizeof(valStr), "%.1f", json["pidMax"].as<double>());
-        temperature newVal = stringToTempDiff(valStr);
-        if(tempControl.cc.pidMax != newVal) {
-            tempControl.cc.pidMax = newVal;
-            saveSettings = true;
-            Log.notice("Settings update, [pidMax]:(%s) applied.\r\n", valStr);
-        }
-    }
-
-    if(json["iMaxErr"].is<double>()) {
-        char valStr[8];
-        snprintf(valStr, sizeof(valStr), "%.1f", json["iMaxErr"].as<double>());
-        temperature newVal = stringToTempDiff(valStr);
-        if(tempControl.cc.iMaxError != newVal) {
-            tempControl.cc.iMaxError = newVal;
-            saveSettings = true;
-            Log.notice("Settings update, [iMaxErr]:(%s) applied.\r\n", valStr);
-        }
-    }
-
-    if(json["idleRangeH"].is<double>()) {
-        char valStr[8];
-        snprintf(valStr, sizeof(valStr), "%.1f", json["idleRangeH"].as<double>());
-        temperature newVal = stringToTempDiff(valStr);
-        if(tempControl.cc.idleRangeHigh != newVal) {
-            tempControl.cc.idleRangeHigh = newVal;
-            saveSettings = true;
-            Log.notice("Settings update, [idleRangeH]:(%s) applied.\r\n", valStr);
-        }
-    }
-
-    if(json["idleRangeL"].is<double>()) {
-        char valStr[8];
-        snprintf(valStr, sizeof(valStr), "%.1f", json["idleRangeL"].as<double>());
-        temperature newVal = stringToTempDiff(valStr);
-        if(tempControl.cc.idleRangeLow != newVal) {
-            tempControl.cc.idleRangeLow = newVal;
-            saveSettings = true;
-            Log.notice("Settings update, [idleRangeL]:(%s) applied.\r\n", valStr);
-        }
-    }
-
-    if(json["heatTargetH"].is<double>()) {
-        char valStr[8];
-        snprintf(valStr, sizeof(valStr), "%.1f", json["heatTargetH"].as<double>());
-        temperature newVal = stringToTempDiff(valStr);
-        if(tempControl.cc.heatingTargetUpper != newVal) {
-            tempControl.cc.heatingTargetUpper = newVal;
-            saveSettings = true;
-            Log.notice("Settings update, [heatTargetH]:(%s) applied.\r\n", valStr);
-        }
-    }
-
-    if(json["heatTargetL"].is<double>()) {
-        char valStr[8];
-        snprintf(valStr, sizeof(valStr), "%.1f", json["heatTargetL"].as<double>());
-        temperature newVal = stringToTempDiff(valStr);
-        if(tempControl.cc.heatingTargetLower != newVal) {
-            tempControl.cc.heatingTargetLower = newVal;
-            saveSettings = true;
-            Log.notice("Settings update, [heatTargetL]:(%s) applied.\r\n", valStr);
-        }
-    }
-
-    if(json["coolTargetH"].is<double>()) {
-        char valStr[8];
-        snprintf(valStr, sizeof(valStr), "%.1f", json["coolTargetH"].as<double>());
-        temperature newVal = stringToTempDiff(valStr);
-        if(tempControl.cc.coolingTargetUpper != newVal) {
-            tempControl.cc.coolingTargetUpper = newVal;
-            saveSettings = true;
-            Log.notice("Settings update, [coolTargetH]:(%s) applied.\r\n", valStr);
-        }
-    }
-
-    if(json["coolTargetL"].is<double>()) {
-        char valStr[8];
-        snprintf(valStr, sizeof(valStr), "%.1f", json["coolTargetL"].as<double>());
-        temperature newVal = stringToTempDiff(valStr);
-        if(tempControl.cc.coolingTargetLower != newVal) {
-            tempControl.cc.coolingTargetLower = newVal;
-            saveSettings = true;
-            Log.notice("Settings update, [coolTargetL]:(%s) applied.\r\n", valStr);
+            Log.notice("Settings update, [%s]:(%s) applied.\r\n", update.key, valStr);
         }
     }
 
@@ -847,7 +789,7 @@ bool processControlConstantsJson(const JsonDocument& json, bool triggerUpstreamU
         }
     }
 
-    if(json["lah"].is<bool>()) {
+    if(!json["lah"].isUnbound()) {
         uint8_t newVal = json["lah"].as<bool>() ? 1 : 0;
         if(tempControl.cc.lightAsHeater != newVal) {
             tempControl.cc.lightAsHeater = newVal;
@@ -856,7 +798,7 @@ bool processControlConstantsJson(const JsonDocument& json, bool triggerUpstreamU
         }
     }
 
-    if(json["hs"].is<bool>()) {
+    if(!json["hs"].isUnbound()) {
         uint8_t newVal = json["hs"].as<bool>() ? 1 : 0;
         if(tempControl.cc.rotaryHalfSteps != newVal) {
             tempControl.cc.rotaryHalfSteps = newVal;
@@ -865,22 +807,18 @@ bool processControlConstantsJson(const JsonDocument& json, bool triggerUpstreamU
         }
     }
 
-    if(failCount) {
-        Log.error("Error: Invalid control constants configuration.\r\n");
-    } else {
-        for (const auto& update : heatingUpdates) {
-            temperature& currentValue = tempControl.cc.*(update.field);
-            if (update.supplied && currentValue != update.value) {
-                currentValue = update.value;
-                saveSettings = true;
-                Log.notice("Settings update, [%s] applied.\r\n", update.key);
-            }
-        }
-        if(saveSettings) {
-            TempControl::storeConstants();
+    for (const auto& update : heatingUpdates) {
+        temperature& currentValue = tempControl.cc.*(update.field);
+        if (update.supplied && currentValue != update.value) {
+            currentValue = update.value;
+            saveSettings = true;
+            Log.notice("Settings update, [%s] applied.\r\n", update.key);
         }
     }
-    return failCount == 0;
+    if(saveSettings) {
+        TempControl::storeConstants();
+    }
+    return true;
 }
 
 
@@ -1132,7 +1070,7 @@ static esp_err_t water_test_action(httpd_req_t *req) {
     }
     bool accepted = false;
     if (strcmp(req->uri, "/api/water-test/start/") == 0) {
-        if (http_server.device_definition_update_requested || http_server.config_reset_requested ||
+        if (http_server.deviceDefinitionPending() || http_server.config_reset_requested ||
             http_server.restart_requested || http_server.wifi_reset_requested ||
             http_server.ota_update_requested) {
             error = "A configuration change is pending. Wait for it to finish before starting.";

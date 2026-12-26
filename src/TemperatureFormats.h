@@ -180,17 +180,16 @@ inline temperature_precise tempRegularToPrecise(temperature val) {
 #endif
 
 char * tempToString(char * s, long_temperature rawValue, uint8_t numDecimals, uint8_t maxLength);
-temperature stringToTemp(const char * string);
+bool parseTemp(const char * text, temperature & value);
 
 char * tempDiffToString(char * s, long_temperature rawValue, uint8_t numDecimals, uint8_t maxLength);
+bool parseTempDiff(const char * text, temperature & value);
 temperature stringToTempDiff(const char * string);
 
 char * fixedPointToString(char * s, long_temperature rawValue, uint8_t numDecimals, uint8_t maxLength);
 char * fixedPointToString(char * s, temperature rawValue, uint8_t numDecimals, uint8_t maxLength);
+bool parseFixedPoint(const char * text, temperature & value);
 long_temperature stringToFixedPoint(const char * numberString);
-
-int fixedToTenths(long_temperature temperature);
-temperature tenthsToFixed(int temperature);
 
 temperature constrainTemp(long_temperature val, temperature lower, temperature upper);
 

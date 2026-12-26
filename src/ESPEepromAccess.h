@@ -25,10 +25,6 @@
 // Mount point prefix for all filesystem paths
 #define FS_PREFIX "/littlefs"
 
-// Initialize the LittleFS filesystem via ESP-IDF VFS
-// Call once during setup(), before any file operations.
-bool filesystem_init(bool format_if_failed = true);
-
 // Check if a file exists
 static inline bool fs_exists(const char* path) {
     char fullpath[288];
@@ -48,7 +44,15 @@ static inline bool fs_remove(const char* path) {
 static inline FILE* fs_open(const char* path, const char* mode) {
     char fullpath[288];
     snprintf(fullpath, sizeof(fullpath), "%s%s", FS_PREFIX, path);
-    return fopen(fullpath, mode);
+    FILE* file = fopen(fullpath, mode);
+    // LittleFS reports its 4 KiB erase block as st_blksize, so newlib would
+    // otherwise malloc a 4 KiB stdio buffer for every open file. That needs a
+    // contiguous 4 KiB block on a heap that may be fragmented, and the files
+    // here are small or already buffered by their callers. LittleFS keeps its
+    // own per-file cache underneath.
+    if (file)
+        setvbuf(file, nullptr, _IOFBF, 256);
+    return file;
 }
 
 

@@ -125,6 +125,8 @@
       "change_mode_header":"Change Control Mode",
       "beer_profile_switch_warning":"Controller is currently in beer profile mode, which implies that it is being managed elsewhere. Mode changes here may interrupt the beer profile, or may be overwritten back to beer profile mode on next sync.",
       "set_point_header":"Set Point",
+      "set_point_invalid":"Enter the set point as a number, for example 65.5.",
+      "set_point_out_of_range":"Enter a set point from {min} to {max} °{unit}.",
       "set_mode":"Set Mode",
       "update_failed":"Update Failed",
       "update_failed_msg":"Unable to connect to the controller or the update was rejected. Please check the information provided and reattempt to update.",
@@ -170,7 +172,8 @@
     "refresh_devices_long":"Refresh Devices",
     "refresh_devices_short":"Refresh",
     "pin_device_number":"Pin {pin_number}",
-    "inkbird_external_probe": "External Probe"
+    "inkbird_external_probe": "External Probe",
+    "not_detected": "Not detected"
   },
   "upstream_settings": {
     "fermentrack_settings": "Fermentrack Settings",
@@ -211,6 +214,8 @@
   "extended_settings": {
     "controller_settings": "Controller Settings",
     "controller_settings_msg": "Controller-wide settings that impact operation",
+    "load_failed": "Some settings could not be loaded from the controller, so they cannot be changed yet. Check your connection and try again.",
+    "retry_load": "Try Again",
     "glycol_mode": "Glycol Mode",
     "glycol_mode_desc": "(Modifies the controller to manage a glycol pump for temperature control rather than compressor-based cooling)",
     "glycol_mode_warning": "Enabling Glycol Mode will stop any active temperature control. You will need to set a new control mode after saving this setting.",

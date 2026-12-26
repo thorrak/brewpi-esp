@@ -21,7 +21,7 @@ def main():
         raise SystemExit("Build a firmware target first to install ArduinoJson.")
     allowed = {f'#include "{name}"' for name in (
         "WaterTest.h", "WaterTestCore.h", "WaterTestProtocol.h", "WaterTestStorage.h",
-        "WaterTestTransport.h", "WaterTestUpload.h", "WaterTestControllerSnapshot.h")}
+        "WaterTestTransport.h", "WaterTestUpload.h", "WaterTestReserve.h", "WaterTestControllerSnapshot.h")}
     source = "\n".join(
         line for name in ("WaterTestStorage.cpp", "WaterTestTransport.cpp", "WaterTest.cpp")
         for line in (ROOT / "src" / name).read_text().splitlines()
@@ -59,7 +59,7 @@ void *allocate(std::size_t size) {
             str(ROOT / "src/PredictiveCoastController.cpp"),
             str(ROOT / "src/AdaptiveDoseController.cpp"), "-o", str(binary),
         ], check=True)
-        for scenario in ("snapshot_failure", "held_retry_failure", "phase_failure", "release_predictive", "release_dose"):
+        for scenario in ("snapshot_failure", "held_retry_failure", "phase_reserved", "release_predictive", "release_dose"):
             subprocess.run([str(binary), scenario, str(build / scenario)], check=True)
     print("Controller memory regressions passed.")
 

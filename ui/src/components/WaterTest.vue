@@ -70,7 +70,7 @@
         </div>
         <div v-if="!status.active && status.control_owned" class="notice notice-info mt-5">
           <p class="font-medium">{{ t('water_test.control_off') }}</p>
-          <button v-if="!status.startup_interrupted" type="button" class="button button-primary mt-3" :disabled="busy !== '' || !status.can_resume" @click="sendAction('resume')">{{ busy === 'resume' ? t('water_test.resuming') : t('water_test.resume') }}</button>
+          <button type="button" class="button button-primary mt-3" :disabled="busy !== '' || !status.can_resume" @click="sendAction('resume')">{{ busy === 'resume' ? t('water_test.resuming') : t('water_test.resume') }}</button>
         </div>
       </section>
 
@@ -132,7 +132,7 @@
             <label class="check-row mt-3"><input v-model="form.flowSource" type="radio" name="flow-source" value="unknown" class="radio" /><span>{{ t('water_test.flow_unknown') }}</span></label>
             <label class="check-row mt-3"><input v-model="form.flowSource" type="radio" name="flow-source" value="pump_rating" class="radio" /><span>{{ t('water_test.flow_pump_rating') }}</span></label>
             <label class="check-row mt-3"><input v-model="form.flowSource" type="radio" name="flow-source" value="measured_at_fermenter" class="radio" /><span>{{ t('water_test.flow_measured_at_fermenter') }}</span></label>
-            <div v-if="form.flowSource !== 'unknown'" class="mt-4">
+            <div v-if="flowKnown" class="mt-4">
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-md">
                 <div><label for="glycol-flow" class="field-label">{{ t(form.flowSource === 'pump_rating' ? 'water_test.flow_rating_label' : 'water_test.flow_measured_label') }}</label><input id="glycol-flow" v-model="form.flowValue" type="number" min="0" step="any" inputmode="decimal" required class="input" :aria-describedby="flowUnitsMixed ? 'flow-unit-warning' : undefined" /></div>
                 <div><label for="flow-unit" class="field-label">{{ t('water_test.flow_units') }}</label><select id="flow-unit" v-model="form.flowUnit" class="input"><option value="us_gph">{{ t('water_test.us_gallons_per_hour') }}</option><option value="us_gpm">{{ t('water_test.us_gallons_per_minute') }}</option><option value="lph">{{ t('water_test.liters_per_hour') }}</option><option value="lpm">{{ t('water_test.liters_per_minute') }}</option></select></div>
@@ -167,9 +167,12 @@ const status = computed(() => store.status);
 const requiredHardwareAvailable = computed(() => status.value?.preflight?.beer_configured === true && status.value?.preflight?.cooler_available === true);
 const busy = ref('');
 const actionError = ref('');
-const form = reactive({ model: '', capacity: '', waterVolume: '', volumeUnit: 'us_gal', coolingType: '', probeMounting: '', glycolChoice: '', glycolSetpoint: '', unknownSetpoint: false, temperatureUnit: 'F', flowSource: 'pump_rating', flowValue: '', flowUnit: 'us_gpm', consent: false, waterConfirmed: false });
+const form = reactive({ model: '', capacity: '', waterVolume: '', volumeUnit: 'us_gal', coolingType: '', probeMounting: '', glycolChoice: '', glycolSetpoint: '', unknownSetpoint: false, temperatureUnit: 'F', flowSource: '', flowValue: '', flowUnit: 'us_gpm', consent: false, waterConfirmed: false });
 const volumeLabel = computed(() => t(`water_test.${form.volumeUnit === 'us_gal' ? 'us_gallons' : 'liters'}`));
-const flowUnitsMixed = computed(() => form.flowSource !== 'unknown' && (
+// No flow source is preselected: with a default, a measured flow entered without
+// changing the choice was submitted as the pump's rating.
+const flowKnown = computed(() => ['pump_rating', 'measured_at_fermenter'].includes(form.flowSource));
+const flowUnitsMixed = computed(() => flowKnown.value && (
   (form.volumeUnit === 'l' && ['us_gph', 'us_gpm'].includes(form.flowUnit)) ||
   (form.volumeUnit === 'us_gal' && ['lph', 'lpm'].includes(form.flowUnit))
 ));

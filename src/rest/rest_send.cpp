@@ -25,23 +25,26 @@
 #endif
 
 
-// Context for capturing HTTP response body via esp_http_client event handler
-struct HttpResponseCtx {
-    char* buffer;
-    size_t buffer_size;
-    size_t bytes_received;
-};
-
 static esp_err_t http_event_handler(esp_http_client_event_t *evt) {
-    HttpResponseCtx* ctx = (HttpResponseCtx*)evt->user_data;
-    if (evt->event_id == HTTP_EVENT_ON_DATA && ctx && ctx->buffer) {
-        size_t space = ctx->buffer_size - ctx->bytes_received - 1;
-        size_t copy = (evt->data_len < space) ? evt->data_len : space;
-        memcpy(ctx->buffer + ctx->bytes_received, evt->data, copy);
-        ctx->bytes_received += copy;
-        ctx->buffer[ctx->bytes_received] = '\0';
+    HttpResponse *response = (HttpResponse *)evt->user_data;
+    if (evt->event_id == HTTP_EVENT_HEADERS_SENT) {
+        response->clear();  // A redirect sends a second request. Only the last reply counts.
+    } else if (evt->event_id == HTTP_EVENT_ON_DATA) {
+        response->append(evt->data, evt->data_len, esp_http_client_get_content_length(evt->client));
     }
     return ESP_OK;
+}
+
+/**
+ * \brief Check that a reply was not cut off, as far as the server lets us
+ *
+ * A server can also end the reply by closing the connection. Then any reply looks complete. Those that matter are
+ * JSON objects, which cannot be read without their end.
+ */
+static bool is_complete(esp_http_client_handle_t client) {
+    if (!esp_http_client_is_chunked_response(client) && esp_http_client_get_content_length(client) < 0)
+        return true;
+    return esp_http_client_is_complete_data_received(client);
 }
 
 restHandler rest_handler; // Global data sender
@@ -95,6 +98,22 @@ void restHandler::get_useragent(char *ua, size_t size) {
 }
 
 
+void restHandler::record_reply() {
+    if (server_replied)
+        server_retry.succeeded();
+    else
+        server_retry.failed(rest_millis());
+}
+
+void restHandler::record_attempt(RetryBackoff &retry, bool successful) {
+    if (successful)
+        retry.succeeded();
+    else
+        retry.failed(rest_millis());
+    record_reply();
+}
+
+
 void restHandler::process() {
     if (!configured_for_fermentrack_rest())
         return;
@@ -117,47 +136,58 @@ void restHandler::process() {
     // P2: Status sends — highest data priority, most frequent
     if (status_send_due()) {
         send_status();
+        // A failed push does not add to the wait below. If only status pushes fail, the rest must still get a turn.
+        if (server_replied)
+            server_retry.succeeded();
         return;
     }
+
+    if (server_retry.waiting(rest_millis()))
+        return;
 
     // P3: Fetch messages from server (when status response indicated messages exist)
-    if (messages_pending_on_server) {
-        get_messages(false);
+    // After a failed ack this waits for the next try, so that an update is fetched right before it is acked.
+    if (messages_pending_on_server && !message_fetch_retry.waiting(rest_millis()) && !ack_retry.waiting(rest_millis())) {
+        record_attempt(message_fetch_retry, get_messages(false));
         return;
     }
 
-    // P4: Acknowledge processed messages — one HTTP PATCH per call
-    if (ack_next_pending_message()) {
+    // P4: Acknowledge messages, processed or about to be — one HTTP PATCH per call
+    if (!ack_retry.waiting(rest_millis()) && (perform_next_action() || ack_next_pending_message())) {
         return;
     }
 
     // P5: Fetch updated config from server (triggered by updated_cs/cc/mt/devices messages)
-    if (needs_config_fetch) {
-        fetch_and_apply_config();
+    if (needs_config_fetch && !config_fetch_retry.waiting(rest_millis())) {
+        record_attempt(config_fetch_retry, fetch_and_apply_config());
         return;
     }
 
     // P6: Full config send (fetch messages first on one call, send on the next)
-    if (full_config_send_due()) {
+    // Not while an update may be waiting on the server, because this overwrites it with the values in use here.
+    if (full_config_send_due() && !messages_pending_on_server && !needs_config_fetch) {
         if (!prefetch_messages_done) {
-            get_messages(true);
+            record_attempt(message_fetch_retry, get_messages(true));
             prefetch_messages_done = true;
             return;
         }
         send_full_config();
+        record_reply();
         prefetch_messages_done = false;
         return;
     }
 }
 
 sendResult restHandler::send_json_str(std::string &payload, const char *url, httpMethod method) {
-    std::string response;
+    HttpResponse response;
     return send_json_str(payload, url, response, method);
 }
 
-sendResult restHandler::send_json_str(std::string &payload, const char *url, std::string &response, httpMethod method) {
+sendResult restHandler::send_json_str(std::string &payload, const char *url, HttpResponse &response, httpMethod method) {
     char userAgent[128];
     sendResult result;
+
+    server_replied = false;
 
     if (!bp_wifi_is_connected()) {
         Log.warning("send_json_str: Wifi not connected, skipping send.\r\n");
@@ -169,11 +199,6 @@ sendResult restHandler::send_json_str(std::string &payload, const char *url, std
     Log.info("send_json_str: Sending %s to %s\r\n", payload.c_str(), url);
 
     vTaskDelay(pdMS_TO_TICKS(1));  // Yield before we lock up the radio
-
-    // Buffer for capturing the HTTP response body
-    static constexpr size_t RESPONSE_BUF_SIZE = 2048;
-    char response_buf[RESPONSE_BUF_SIZE];
-    HttpResponseCtx response_ctx = { response_buf, RESPONSE_BUF_SIZE, 0 };
 
     // Map our internal httpMethod enum to esp_http_client method
     esp_http_client_method_t esp_method;
@@ -190,7 +215,7 @@ sendResult restHandler::send_json_str(std::string &payload, const char *url, std
     config.url = url;
     config.method = esp_method;
     config.event_handler = http_event_handler;
-    config.user_data = &response_ctx;
+    config.user_data = &response;
     config.timeout_ms = 6000;
     config.disable_auto_redirect = false;
 
@@ -210,12 +235,19 @@ sendResult restHandler::send_json_str(std::string &payload, const char *url, std
     esp_err_t err = esp_http_client_perform(client);
 
     if (err == ESP_OK) {
+        server_replied = true;
         int status_code = esp_http_client_get_status_code(client);
-        response.assign(response_buf, response_ctx.bytes_received);
 
-        if (status_code < 200 || status_code > 204) {
+        if (response.dropped()) {
+            Log.error("send_json_str: No room for the reply, or it is over %d bytes\r\n", (int)HttpResponse::MAX_SIZE);
+            result = sendResult::failure;
+        } else if (status_code != 204 && !is_complete(client)) {
+            Log.error("send_json_str: The reply was cut off\r\n");
+            response.clear();
+            result = sendResult::failure;
+        } else if (status_code < 200 || status_code > 204) {
             Log.error("send_json_str: Send failed (%d). Response:\r\n%s\r\n",
-                status_code, response_buf);
+                status_code, response.c_str());
             result = sendResult::failure;
         } else {
             Log.info("send_json_str: success!\r\n");
@@ -223,6 +255,7 @@ sendResult restHandler::send_json_str(std::string &payload, const char *url, std
         }
     } else {
         Log.error("send_json_str: HTTP request failed: %s\r\n", esp_err_to_name(err));
+        response.clear();
         result = sendResult::failure;
     }
 
@@ -271,27 +304,6 @@ bool restHandler::get_url(char *url, size_t size, const char *path, const char *
     return true;
 }
 
-
-bool restHandler::send_bluetooth_crash_report() {
-    std::string payload;
-    {
-        JsonDocument doc;
-        char guid[20];
-
-        getGuid(guid);
-
-        doc["uptime"] = esp_timer_get_time();
-        doc["device_id"] = guid;
-        doc["message"] = "With Arduino 3.0.4";
-
-        // Serialize the JSON document
-        serializeJson(doc, payload);
-    }
-
-    send_json_str(payload, "http://www.fermentrack.com/api/bluetooth_crash/", httpMethod::HTTP_POST);
-    return true;
-    
-}
 
 bool restHandler::send_full_config() {
     char url[256] = "";
@@ -363,7 +375,7 @@ bool restHandler::configured_for_fermentrack_rest() {
 bool restHandler::register_device() {
     char url[256] = "";
     std::string payload;
-    std::string response;
+    HttpResponse response;
 
     last_register_attempt_ms = rest_millis();
     force_register_attempt = false;
@@ -398,41 +410,51 @@ bool restHandler::register_device() {
         serializeJson(doc, payload);
     }
 
-    send_json_str(payload, url, response, httpMethod::HTTP_PUT);
+    sendResult result = send_json_str(payload, url, response, httpMethod::HTTP_PUT);
 
     {
         JsonDocument doc;
-        deserializeJson(doc, response);
-
+        DeserializationError error = deserializeJson(doc, response.c_str(), response.size());
 
         // response = {'success': True, 
         // 'message': 'Device registered', 
         // 'msg_code': 0, 
-        // 'device_id': device.id, 
+        // 'deviceID': device.id, 
+        // 'apiKey': device.api_key, 
         // 'created': created}
-        if(doc["success"].is<bool>() && doc["success"].as<bool>()) {
-            bool success = doc["success"].as<bool>();
+        // A refusal comes with an HTTP error, 'success': False, and the reason in 'msg_code'
+        const char *deviceID = doc[UpstreamSettingsKeys::deviceID] | "";
+        const char *apiKey = doc[UpstreamSettingsKeys::apiKey] | "";
+        const int msg_code = doc["msg_code"] | 0;
 
-            if(success) {
-                // We successfully set the device ID & API key
-                upstreamSettings.upstreamRegistrationError = UpstreamSettings::upstreamRegErrorT::NO_ERROR;
-                strlcpy(upstreamSettings.deviceID, doc[UpstreamSettingsKeys::deviceID].as<const char *>(), sizeof(upstreamSettings.deviceID));
-                strlcpy(upstreamSettings.apiKey, doc[UpstreamSettingsKeys::apiKey].as<const char *>(), sizeof(upstreamSettings.apiKey));
-                upstreamSettings.username[0] = '\0';  // Clear the username since we now have the apiKey
-                pendingDeviceName[0] = '\0';  // Clear the pending device name
+        if(result == sendResult::success && !error && (doc["success"] | false) &&
+           deviceID[0] != '\0' && strlen(deviceID) < sizeof(upstreamSettings.deviceID) &&
+           apiKey[0] != '\0' && strlen(apiKey) < sizeof(upstreamSettings.apiKey)) {
+            // We successfully set the device ID & API key
+            upstreamSettings.upstreamRegistrationError = UpstreamSettings::upstreamRegErrorT::NO_ERROR;
+            strlcpy(upstreamSettings.deviceID, deviceID, sizeof(upstreamSettings.deviceID));
+            strlcpy(upstreamSettings.apiKey, apiKey, sizeof(upstreamSettings.apiKey));
+            upstreamSettings.username[0] = '\0';  // Clear the username since we now have the apiKey
+            pendingDeviceName[0] = '\0';  // Clear the pending device name
 
-                // Store the updated settings
-                upstreamSettings.storeToFilesystem(); 
+            // Whatever is still waiting was for the previous registration, which can be on another server
+            messages = restMessages();
+            pending_acks = restMessages();
+            messages_pending_on_server = false;
+            needs_config_fetch = false;
 
-                // Also, trigger sends
-                force_status_send = true;
-                force_full_config_send = true;
+            // Store the updated settings
+            upstreamSettings.storeToFilesystem(); 
 
-            } else {
-                // We didn't set the device ID (were unable to register). Set an error code.
-                upstreamSettings.upstreamRegistrationError = (UpstreamSettings::upstreamRegErrorT) doc["msg_code"].as<uint8_t>();
-            }
-	    } else {
+            // Also, trigger sends
+            force_status_send = true;
+            force_full_config_send = true;
+        } else if(!error && doc["success"].is<bool>() && !doc["success"].as<bool>() &&
+                  msg_code > (int) UpstreamSettings::upstreamRegErrorT::NO_ERROR &&
+                  msg_code < (int) UpstreamSettings::upstreamRegErrorT::NOT_ATTEMPTED_REGISTRATION) {
+            // Fermentrack refused, and said why
+            upstreamSettings.upstreamRegistrationError = (UpstreamSettings::upstreamRegErrorT) msg_code;
+        } else {
             // Invalid response
             upstreamSettings.upstreamRegistrationError = UpstreamSettings::upstreamRegErrorT::REGISTRATION_ENDPOINT_ERR;
         } 
@@ -447,7 +469,7 @@ bool restHandler::register_device() {
 bool restHandler::send_status() {
     std::string payload;
     char url[256] = "";
-    std::string response;
+    HttpResponse response;
 
     last_status_send_ms = rest_millis();
     force_status_send = false;
@@ -476,7 +498,7 @@ bool restHandler::send_status() {
 
 #ifdef HAS_BLUETOOTH
         tilt* grav_sensor = bt_scanner.get_tilt(extendedSettings.tiltGravSensor);
-        if(grav_sensor != nullptr) {
+        if(grav_sensor != nullptr && grav_sensor->hasRecentGravity()) {
             doc["gravity_raw"] = grav_sensor->getGravity();
         }
 #endif
@@ -492,7 +514,10 @@ bool restHandler::send_status() {
     // Check if we have any messages pending on the server, and set the flag if so
     {
         JsonDocument doc;
-        deserializeJson(doc, response);
+        if(deserializeJson(doc, response.c_str(), response.size())) {
+            Log.warning("send_status: Unable to read the reply.\r\n");
+            return false;
+        }
 
         if(doc["has_messages"].is<bool>() && doc["has_messages"].as<bool>()) {
             bool has_messages = doc["has_messages"].as<bool>();
@@ -517,21 +542,29 @@ bool restHandler::send_status() {
             }
         }
 
+        // Fermentrack sends the text "None" if a profile has no setpoint, which SettingLoader ignores. It also
+        // ignores a temperature outside the limits, and logs a warning for that.
         if(doc["updated_setpoint"].is<const char *>()) {
+            const temperature oldFridgeSetting = tempControl.cs.fridgeSetting;
+            const temperature oldBeerSetting = tempControl.cs.beerSetting;
+
             switch(tempControl.cs.mode) {
                 case Modes::fridgeConstant:
                     SettingLoader::setFridgeSetting(doc["updated_setpoint"].as<const char *>());
-                    force_status_send = true;  // Trigger a send to update the LCD
                     break;
                 case Modes::beerConstant:
                 case Modes::beerProfile:
                     SettingLoader::setBeerSetting(doc["updated_setpoint"].as<const char *>());
                     Log.info("Received updated setpoint \"%s\"\r\n", doc["updated_setpoint"].as<const char *>());
-                    force_status_send = true;  // Trigger a send to update the LCD
                     break;
                 default:
                     break;
             }
+
+            // Trigger a send to update the LCD. During a profile every reply carries the setpoint, so sending
+            // each time would push status without a pause and nothing else would get a turn.
+            if(tempControl.cs.fridgeSetting != oldFridgeSetting || tempControl.cs.beerSetting != oldBeerSetting)
+                force_status_send = true;
         }
 
     }
@@ -544,7 +577,7 @@ bool restHandler::send_status() {
 bool restHandler::get_messages(bool override=false) {
     std::string payload;
     char url[256] = "";
-    std::string response;
+    HttpResponse response;
 
     // Only retrieve if we're being forced (via override) or if there are messages on the server
     if(!messages_pending_on_server && !override)
@@ -574,10 +607,10 @@ bool restHandler::get_messages(bool override=false) {
     // Parse any messages that are on the server
     {
         JsonDocument doc;
-        deserializeJson(doc, response);
+        DeserializationError error = deserializeJson(doc, response.c_str(), response.size());
 
         // Process any flags on the server
-        if(doc[RestMessagesKeys::messages].is<JsonObject>()) {
+        if(!error && doc[RestMessagesKeys::messages].is<JsonObject>()) {
             if(doc[RestMessagesKeys::messages][RestMessagesKeys::updated_cs].is<bool>())
                 messages.updated_cs = doc[RestMessagesKeys::messages][RestMessagesKeys::updated_cs].as<bool>();
             if(doc[RestMessagesKeys::messages][RestMessagesKeys::updated_cc].is<bool>())
@@ -588,18 +621,24 @@ bool restHandler::get_messages(bool override=false) {
                 messages.updated_es = doc[RestMessagesKeys::messages][RestMessagesKeys::updated_es].as<bool>();
             if(doc[RestMessagesKeys::messages][RestMessagesKeys::updated_devices].is<bool>())
                 messages.updated_devices = doc[RestMessagesKeys::messages][RestMessagesKeys::updated_devices].as<bool>();
-            if(doc[RestMessagesKeys::messages][RestMessagesKeys::default_cc].is<bool>())
-                messages.default_cc = doc[RestMessagesKeys::messages][RestMessagesKeys::default_cc].as<bool>();
-            if(doc[RestMessagesKeys::messages][RestMessagesKeys::default_cs].is<bool>())
-                messages.default_cs = doc[RestMessagesKeys::messages][RestMessagesKeys::default_cs].as<bool>();
-            if(doc[RestMessagesKeys::messages][RestMessagesKeys::reset_eeprom].is<bool>())
-                messages.reset_eeprom = doc[RestMessagesKeys::messages][RestMessagesKeys::reset_eeprom].as<bool>();
-            if(doc[RestMessagesKeys::messages][RestMessagesKeys::reset_connection].is<bool>())
-                messages.reset_connection = doc[RestMessagesKeys::messages][RestMessagesKeys::reset_connection].as<bool>();
-            if(doc[RestMessagesKeys::messages][RestMessagesKeys::restart_device].is<bool>())
-                messages.restart_device = doc[RestMessagesKeys::messages][RestMessagesKeys::restart_device].as<bool>();
             if(doc[RestMessagesKeys::messages][RestMessagesKeys::refresh_config].is<bool>())
                 messages.refresh_config = doc[RestMessagesKeys::messages][RestMessagesKeys::refresh_config].as<bool>();
+
+            // One-time actions stay set until they are done, whatever the server says now. It may have accepted our ack
+            // without the reply getting here.
+            if(doc[RestMessagesKeys::messages][RestMessagesKeys::restart_device] | false)
+                messages.restart_device = true;
+            if(doc[RestMessagesKeys::messages][RestMessagesKeys::reset_connection] | false)
+                messages.reset_connection = true;
+            if(doc[RestMessagesKeys::messages][RestMessagesKeys::reset_eeprom] | false)
+                messages.reset_eeprom = true;
+            if(doc[RestMessagesKeys::messages][RestMessagesKeys::default_cc] | false)
+                messages.default_cc = true;
+            if(doc[RestMessagesKeys::messages][RestMessagesKeys::default_cs] | false)
+                messages.default_cs = true;
+        } else {
+            Log.warning("get_messages: No messages in the reply.\r\n");
+            return false;
         }
 
     }
@@ -611,7 +650,7 @@ bool restHandler::get_messages(bool override=false) {
 bool restHandler::set_message_processed(const char* message_type_key) {
     std::string payload;
     char url[256] = "";
-    std::string response;
+    HttpResponse response;
 
     // We can't delete messages if we're not registered
     if(upstreamSettings.isRegistered() == false)
@@ -630,10 +669,7 @@ bool restHandler::set_message_processed(const char* message_type_key) {
         serializeJson(doc, payload);
     }
 
-    send_json_str(payload, url, response, httpMethod::HTTP_PATCH);
-
-    // TODO - parse the response and make sure it was successful
-
-    return true;
+    // Fermentrack answers with an HTTP error if it did not clear the flag
+    return send_json_str(payload, url, response, httpMethod::HTTP_PATCH) == sendResult::success;
 }
 

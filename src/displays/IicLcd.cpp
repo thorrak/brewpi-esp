@@ -62,16 +62,29 @@ void IIClcd::scan_address() {
 		if (err == ESP_OK)
 		{
 			// We found the i2c device address.
-			_Addr = i;
 			vTaskDelay(pdMS_TO_TICKS(1));
-			_displayFound = true;
 
-			// Register the device on the bus at the discovered address
-			i2c_device_config_t dev_config = {};
-			dev_config.dev_addr_length = I2C_ADDR_BIT_LEN_7;
-			dev_config.device_address = _Addr;
-			dev_config.scl_speed_hz = 400000;
-			i2c_master_bus_add_device(_i2c_bus, &dev_config, &_i2c_dev);
+			// init() runs again every few minutes, and each add allocates a new handle.
+			// Only register the display again if it is new or has moved.
+			if (_i2c_dev == NULL || _Addr != i) {
+				_displayFound = false;
+				if (_i2c_dev != NULL) {
+					i2c_master_bus_rm_device(_i2c_dev);
+					_i2c_dev = NULL;
+				}
+
+				// Register the device on the bus at the discovered address
+				i2c_device_config_t dev_config = {};
+				dev_config.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+				dev_config.device_address = i;
+				dev_config.scl_speed_hz = 400000;
+				if (i2c_master_bus_add_device(_i2c_bus, &dev_config, &_i2c_dev) != ESP_OK) {
+					_i2c_dev = NULL;
+					break;  // Write nothing until the next init() tries again
+				}
+				_Addr = i;
+			}
+			_displayFound = true;
 			break;
 		}
 	}
@@ -332,8 +345,8 @@ void IIClcd::resetBacklightTimer() {
 
 void IIClcd::updateBacklight() {
 	// True = OFF, False = ON
-#if BACKLIGHT_AUTO_OFF_PERIOD > 0 || BREWPI_SIMULATE
-	bool backLightOutput = BREWPI_SIMULATE || ticks.timeSince(_backlightTime) > BACKLIGHT_AUTO_OFF_PERIOD;
+#if BACKLIGHT_AUTO_OFF_PERIOD > 0
+	bool backLightOutput = ticks.timeSince(_backlightTime) > BACKLIGHT_AUTO_OFF_PERIOD;
 #else
 	bool backLightOutput = toggleBacklight;
 #endif

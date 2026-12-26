@@ -4,22 +4,30 @@
 
 using GlycolCooling::Algorithm;
 
-std::string filesystem_root;
 unsigned settings_writes = 0;
 unsigned min_times_writes = 0;
 TempControl tempControl;
 ExtendedSettings extendedSettings;
 MinTimes minTimes;
 Display display;
+httpServer http_server;
 PiLink piLink;
 Logger Log;
 
 FILE *fs_open(const char *filename, const char *mode) {
-    if (mode[0] == 'w') {
-        if (std::strcmp(filename, ExtendedSettings::filename) == 0) ++settings_writes;
-        if (std::strcmp(filename, MinTimes::filename) == 0) ++min_times_writes;
-    }
-    return std::fopen((filesystem_root + filename).c_str(), mode);
+    return std::fopen((std::string(FS_PREFIX) + filename).c_str(), mode);
+}
+
+bool fs_remove(const char *filename) {
+    return std::remove((std::string(FS_PREFIX) + filename).c_str()) == 0;
+}
+
+#undef rename
+int replace_file(const char *from, const char *to) {
+    const std::string target = to;
+    if (target == std::string(FS_PREFIX) + ExtendedSettings::filename) ++settings_writes;
+    if (target == std::string(FS_PREFIX) + MinTimes::filename) ++min_times_writes;
+    return ::rename(from, to);
 }
 
 static JsonDocument parse(const std::string &text) {
@@ -40,8 +48,8 @@ static std::string snapshot() {
     return result;
 }
 
-static void write_saved(const std::string &text) {
-    FILE *file = std::fopen((filesystem_root + ExtendedSettings::filename).c_str(), "w");
+static void write_saved(const std::string &text, const char *filename = ExtendedSettings::filename) {
+    FILE *file = fs_open(filename, "w");
     assert(file);
     std::fwrite(text.data(), 1, text.size(), file);
     std::fclose(file);
@@ -105,6 +113,47 @@ static void verify_partial_and_idempotent_updates() {
     assert(extendedSettings.glycolCoolingAlgorithm == Algorithm::PulseDose);
 }
 
+// Requests arrive on the HTTP task while the control loop may be drawing.
+static void verify_http_leaves_drawing_to_the_loop() {
+    const unsigned display_calls = display.calls;
+    for (const char *key : {"largeTFT", "invertTFT"}) {
+        for (const char *value : {"true", "false"}) {
+            http_server.lcd_reinit_rqd = false;
+            const std::string request = std::string("{\"") + key + "\":" + value + "}";
+            const std::string opposite = std::string("{\"") + key + "\":" + (*value == 't' ? "false" : "true") + "}";
+            assert(update(opposite));
+            http_server.lcd_reinit_rqd = false;
+            const unsigned writes = settings_writes;
+            assert(update(request));
+            assert(http_server.lcd_reinit_rqd && settings_writes == writes + 1);
+            http_server.lcd_reinit_rqd = false;
+            assert(update(request)); // No change, so nothing to redraw
+            assert(!http_server.lcd_reinit_rqd && settings_writes == writes + 1);
+        }
+    }
+    // The loop draws every second anyway, which is all this setting asks for.
+    assert(update(R"({"resetScreenOnPin":true})") && extendedSettings.resetScreenOnPin);
+    assert(update(R"({"resetScreenOnPin":false})") && !extendedSettings.resetScreenOnPin);
+    assert(update(R"({"glycolCoolingAlgorithm":"pulse_dose"})"));
+    assert(!http_server.lcd_reinit_rqd);
+    http_server.processQueuedDisplayReinit();
+    assert(display.calls == display_calls);
+
+    // Any number of changes is one redraw, with the last settings.
+    assert(update(R"({"largeTFT":true,"invertTFT":true})") && update(R"({"largeTFT":false})"));
+    assert(display.calls == display_calls);
+    http_server.processQueuedDisplayReinit();
+    assert(display.calls == display_calls + 3); // Set up, then the fixed text and the state
+    http_server.processQueuedDisplayReinit();
+    assert(display.calls == display_calls + 3);
+
+    // One that arrives while drawing is not lost.
+    display.while_starting = [] { display.while_starting = nullptr; assert(update(R"({"invertTFT":false})")); };
+    http_server.lcd_reinit_rqd = true;
+    http_server.processQueuedDisplayReinit();
+    assert(http_server.lcd_reinit_rqd && !extendedSettings.invertTFT);
+}
+
 static void verify_invalid_http_is_atomic() {
     const std::string before = snapshot();
     const unsigned writes = settings_writes;
@@ -162,12 +211,113 @@ static void verify_telnet() {
     assert(extendedSettings.glycolCoolingAlgorithm == Algorithm::PulseDose);
 }
 
-int main(int argc, char **argv) {
-    assert(argc == 2);
-    filesystem_root = argv[1];
+static void reboot() {
+    extendedSettings.setDefaults();
+    extendedSettings.loadFromFilesystem();
+    minTimes = MinTimes();
+    minTimes.loadFromFilesystem();
+}
+
+static void expect_times(uint16_t cool_off, uint16_t heat_off, uint16_t cool_on, uint16_t heat_on,
+                         uint16_t fridge_off, uint16_t change, uint16_t cool_peak, uint16_t heat_peak) {
+    assert(minTimes.MIN_COOL_OFF_TIME == cool_off && minTimes.MIN_HEAT_OFF_TIME == heat_off);
+    assert(minTimes.MIN_COOL_ON_TIME == cool_on && minTimes.MIN_HEAT_ON_TIME == heat_on);
+    assert(minTimes.MIN_COOL_OFF_TIME_FRIDGE_CONSTANT == fridge_off);
+    assert(minTimes.MIN_SWITCH_TIME == change);
+    assert(minTimes.COOL_PEAK_DETECT_TIME == cool_peak && minTimes.HEAT_PEAK_DETECT_TIME == heat_peak);
+    assert(minTimes.GLYCOL_WINDOW_PERIOD == 1000 && minTimes.GLYCOL_MIN_HEAT_ON_TIME == 10);
+}
+static void expect_compressor() { expect_times(300, 300, 180, 180, 600, 600, 1800, 900); }
+static void expect_low_delay() { expect_times(60, 300, 20, 180, 60, 600, 1800, 900); }
+static void expect_glycol() { expect_times(30, 30, 30, 30, 30, 60, 300, 300); }
+
+static void expect_file_matches_memory() {
+    JsonDocument saved, current;
+    FILE *file = fs_open(MinTimes::filename, "r");
+    assert(file);
+    char text[1024];
+    text[std::fread(text, 1, sizeof(text) - 1, file)] = '\0';
+    std::fclose(file);
+    assert(!deserializeJson(saved, text));
+    minTimes.toJson(current);
+    assert(saved == current);
+}
+
+static void verify_min_times_follow_controller_type() {
+    for (int choice : {MIN_TIMES_DEFAULT, MIN_TIMES_LOW_DELAY}) {
+        auto expect_chamber = choice == MIN_TIMES_DEFAULT ? expect_compressor : expect_low_delay;
+        const std::string select = "{\"SETTINGS_CHOICE\":" + std::to_string(choice) + "}";
+        // Saving a preset in one mode must not carry its times into the other.
+        for (bool saved_in_glycol : {true, false}) {
+            assert(update(R"({"SETTINGS_CHOICE":2})"));
+            assert(update(saved_in_glycol ? R"({"glycol":true})" : R"({"glycol":false})"));
+            assert(update(select));
+            reboot();
+            saved_in_glycol ? expect_glycol() : expect_chamber();
+            const unsigned writes = min_times_writes;
+            assert(update(saved_in_glycol ? R"({"glycol":false})" : R"({"glycol":true})"));
+            assert(min_times_writes == writes + 1);
+            expect_file_matches_memory();
+            for (int restart = 0; restart < 2; ++restart) {
+                saved_in_glycol ? expect_chamber() : expect_glycol();
+                assert(minTimes.settings_choice == choice);
+                reboot();
+            }
+        }
+    }
+}
+
+static void verify_saved_times_are_repaired() {
+    const std::string glycol_times = R"("MIN_COOL_OFF_TIME":30,"MIN_HEAT_OFF_TIME":30,"MIN_COOL_ON_TIME":30,"MIN_HEAT_ON_TIME":30,"MIN_COOL_OFF_TIME_FRIDGE_CONSTANT":30,"MIN_SWITCH_TIME":60,"COOL_PEAK_DETECT_TIME":300,"HEAT_PEAK_DETECT_TIME":300})";
+    assert(update(R"({"glycol":false})"));
+    write_saved(R"({"SETTINGS_CHOICE":0,)" + glycol_times, MinTimes::filename);
+    reboot();
+    expect_compressor();
+    write_saved(R"({"SETTINGS_CHOICE":1,)" + glycol_times, MinTimes::filename);
+    reboot();
+    expect_low_delay();
+    assert(minTimes.settings_choice == MIN_TIMES_LOW_DELAY);
+    // Without a usable choice the times cannot be trusted either.
+    for (const char *choice : {R"({"SETTINGS_CHOICE":3,)", R"({"SETTINGS_CHOICE":-1,)",
+                               R"({"SETTINGS_CHOICE":"2",)", "{"}) {
+        write_saved(choice + glycol_times, MinTimes::filename);
+        reboot();
+        expect_compressor();
+        assert(minTimes.settings_choice == MIN_TIMES_DEFAULT);
+    }
+}
+
+static void verify_custom_times() {
+    assert(update(R"({"glycol":false,"SETTINGS_CHOICE":2,"MIN_COOL_OFF_TIME":411,"MIN_HEAT_OFF_TIME":412,"MIN_COOL_ON_TIME":413,"MIN_HEAT_ON_TIME":414,"MIN_COOL_OFF_TIME_FRIDGE_CONSTANT":415,"MIN_SWITCH_TIME":416,"COOL_PEAK_DETECT_TIME":417,"HEAT_PEAK_DETECT_TIME":418})"));
+    reboot();
+    expect_times(411, 412, 413, 414, 415, 416, 417, 418);
+    // Custom times are the user's own and survive a change of controller type.
+    for (const char *type : {R"({"glycol":true})", R"({"glycol":false})"}) {
+        assert(update(type));
+        expect_times(411, 412, 413, 414, 415, 416, 417, 418);
+        reboot();
+        expect_times(411, 412, 413, 414, 415, 416, 417, 418);
+        assert(minTimes.settings_choice == MIN_TIMES_CUSTOM);
+    }
+    // Missing or unusable times fall back to the normal set for the controller type.
+    write_saved(R"({"SETTINGS_CHOICE":2,"MIN_COOL_OFF_TIME":411,"MIN_SWITCH_TIME":-5})", MinTimes::filename);
+    reboot();
+    expect_times(411, 300, 180, 180, 600, 600, 1800, 900);
+    assert(minTimes.settings_choice == MIN_TIMES_CUSTOM);
+    write_saved(R"({"glycol":true})");
+    reboot();
+    expect_times(411, 30, 30, 30, 30, 60, 300, 300);
+    assert(minTimes.settings_choice == MIN_TIMES_CUSTOM);
+}
+
+int main() {
     verify_defaults_and_reload();
     verify_partial_and_idempotent_updates();
     verify_invalid_http_is_atomic();
     verify_telnet();
-    std::cout << "Cooling selector settings: defaults, persistence, partial HTTP updates, atomic rejection, and Telnet passed\n";
+    verify_min_times_follow_controller_type();
+    verify_saved_times_are_repaired();
+    verify_custom_times();
+    verify_http_leaves_drawing_to_the_loop();
+    std::cout << "Cooling selector settings: defaults, persistence, partial HTTP updates, atomic rejection, Telnet, minimum times, and deferred drawing passed\n";
 }

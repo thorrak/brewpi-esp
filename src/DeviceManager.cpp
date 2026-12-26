@@ -18,6 +18,7 @@
  * along with BrewPi.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <cmath>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
@@ -36,7 +37,6 @@
 #include "Actuator.h"
 #include "Sensor.h"
 #include "TempSensorDisconnected.h"
-#include "TempSensorExternal.h"
 #include "PiLink.h"
 #include "DeviceNameManager.h"
 #include <ArduinoJson.h>
@@ -73,24 +73,47 @@ ValueSensor<bool> defaultSensor(false);			// off
 ValueActuator defaultActuator;
 DisconnectedTempSensor defaultTempSensor;
 
+// What is installed for each function now. The saved devices can differ from this if a save failed.
+static DeviceConfig installedDevices[DEVICE_BEER_TEMP + 1];
+
+
+/**
+ * \brief Keeps the minimum off times working when an output is taken away.
+ *
+ * They are only checked when TempControl leaves IDLE. If it stayed in COOLING, it would switch a new cooler straight
+ * on. TempControl declares this class as a friend.
+ */
+class TempControlState {
+public:
+	static void outputRemoved(DeviceFunction function, bool active) {
+		const bool cooled = function == DEVICE_CHAMBER_COOL && (active || tempControl.stateIsCooling());
+		// The light may be on for other reasons, so for that only the state counts.
+		const bool heated = (function == DEVICE_CHAMBER_HEAT && active)
+			|| (function == (tempControl.cc.lightAsHeater ? DEVICE_CHAMBER_LIGHT : DEVICE_CHAMBER_HEAT) && tempControl.stateIsHeating());
+		if (!cooled && !heated)
+			return;
+
+		if (extendedSettings.glycol)
+			tempControl.resetGlycolControl();
+		if (cooled)
+			tempControl.lastCoolTime = ticks.seconds();
+		if (heated)
+			tempControl.lastHeatTime = ticks.seconds();
+		tempControl.state = IDLE;
+		tempControl.reset();	// A cycle that was cut short must not adjust the estimators
+	}
+};
+
 
 bool DeviceManager::initOneWireBuses() {
-#if !BREWPI_SIMULATE
   // Bring up the scanner, which creates the bus and starts its worker task.
   // All subsequent OneWire I/O (enumeration, conversion, read) happens inside
   // the worker — no bus handle is exposed to the rest of the firmware.
   return ow_scanner.init(oneWirePin);
-#else
-  return true;
-#endif
 }
 
 bool DeviceManager::isValidOneWirePin(uint8_t pin) {
-#if !BREWPI_SIMULATE
   return pin == oneWirePin;
-#else
-  return false;
-#endif
 }
 
 
@@ -131,24 +154,11 @@ void* DeviceManager::createDevice(DeviceConfig& config, DeviceType dt)
 			break;
 		case DEVICE_HARDWARE_PIN:
 			if (dt==DEVICETYPE_SWITCH_SENSOR)
-			#if BREWPI_SIMULATE
-				return new ValueSensor<bool>(false);
-			#else
 				return new DigitalPinSensor(config.hw.pinNr, config.hw.invert);
-			#endif
 			else
-#if BREWPI_SIMULATE
-				return new ValueActuator();
-#else
-				// use hardware actuators even for simulator
 				return new DigitalPinActuator(config.hw.pinNr, config.hw.invert);
-#endif
 		case DEVICE_HARDWARE_ONEWIRE_TEMP:
-		#if BREWPI_SIMULATE
-			return new ExternalTempSensor(false);// initially disconnected, so init doesn't populate the filters with the default value of 0.0
-		#else
 			return new OneWireTempSensor(config.hw.address, config.hw.calibration);
-		#endif
 
 #ifdef HAS_BLUETOOTH
 		case DEVICE_HARDWARE_BLUETOOTH_INKBIRD:
@@ -256,6 +266,7 @@ void DeviceManager::uninstallDevice(DeviceConfig& config)
 	bool deviceFound = false;
 	if (ppv==nullptr)
 		return;
+	installedDevices[config.deviceFunction].setDefaults();
 
 	BasicTempSensor* s;
 	switch(dt) {
@@ -282,18 +293,22 @@ void DeviceManager::uninstallDevice(DeviceConfig& config)
 		case DEVICETYPE_SWITCH_ACTUATOR:
 			if (*ppv!=&defaultActuator) {
 //				DEBUG_ONLY(logInfoInt(INFO_UNINSTALL_ACTUATOR, config.deviceFunction));
-				if(((Actuator*)*ppv)->isActive())
-					((Actuator*)*ppv)->setActive(false);
-				delete (Actuator*)*ppv;
+				Actuator* removed = (Actuator*)*ppv;
+				TempControlState::outputRemoved(config.deviceFunction, removed->isActive());
+				// The HTTP server reads this pointer at any time, so replace it before deleting what it points to
 				*ppv = &defaultActuator;
+				if(removed->isActive())
+					removed->setActive(false);
+				delete removed;
 				deviceFound = true;
 			}
 			break;
 		case DEVICETYPE_SWITCH_SENSOR:
 			if (*ppv!=&defaultSensor) {
 //				DEBUG_ONLY(logInfoInt(INFO_UNINSTALL_SWITCH_SENSOR, config.deviceFunction));
-				delete (SwitchSensor*)*ppv;
+				SwitchSensor* removed = (SwitchSensor*)*ppv;
 				*ppv = &defaultSensor;
+				delete removed;
 				deviceFound = true;
 			}
 			break;
@@ -336,9 +351,6 @@ void DeviceManager::installDevice(DeviceConfig& config)
 				ts->setSensor(s);
 				ts->init();
 			}
-#if BREWPI_SIMULATE
-			((ExternalTempSensor*)s)->setConnected(true);	// now connect the sensor after init is called
-#endif
 			break;
 		case DEVICETYPE_SWITCH_ACTUATOR:
 		case DEVICETYPE_SWITCH_SENSOR:
@@ -349,6 +361,82 @@ void DeviceManager::installDevice(DeviceConfig& config)
 				logErrorInt(ERROR_OUT_OF_MEMORY_FOR_DEVICE, config.deviceFunction);
 #endif
 			break;
+	}
+	installedDevices[config.deviceFunction] = config;
+}
+
+
+/**
+ * \brief Check if two device definitions refer to the same hardware, whatever it is used for
+ */
+static bool isSameHardware(const DeviceConfig& a, const DeviceConfig& b)
+{
+	if (a.deviceHardware != b.deviceHardware)
+		return false;
+
+	switch (a.deviceHardware) {
+		case DEVICE_HARDWARE_PIN:
+			return a.hw.pinNr == b.hw.pinNr;
+		case DEVICE_HARDWARE_ONEWIRE_TEMP:
+			return a.hw.pinNr == b.hw.pinNr && memcmp(a.hw.address, b.hw.address, sizeof(a.hw.address)) == 0;
+#ifdef HAS_BLUETOOTH
+		case DEVICE_HARDWARE_BLUETOOTH_INKBIRD:
+		case DEVICE_HARDWARE_BLUETOOTH_TILT:
+			return a.hw.btAddress == b.hw.btAddress;
+#endif
+#ifdef EXTERN_SENSOR_ACTUATOR_SUPPORT
+		case DEVICE_HARDWARE_TPLINK_SWITCH:
+			return strcmp(a.hw.tplink_mac, b.hw.tplink_mac) == 0 && strcmp(a.hw.tplink_child_id, b.hw.tplink_child_id) == 0;
+#endif
+		default:
+			return false;
+	}
+}
+
+
+/**
+ * \brief Check if two device definitions refer to the same hardware doing the same job
+ *
+ * Calibration is not compared, because it can change without removing the device.
+ */
+static bool isSameDevice(const DeviceConfig& a, const DeviceConfig& b)
+{
+	return a.deviceFunction == b.deviceFunction && a.chamber == b.chamber && a.beer == b.beer && isSameHardware(a, b)
+		&& (a.deviceHardware != DEVICE_HARDWARE_PIN || a.hw.invert == b.hw.invert);
+}
+
+
+/**
+ * \brief Apply a new definition of a device that is already installed
+ *
+ * Removing and installing it again would switch a running compressor off and straight back on.
+ *
+ * @param config - The new definition
+ * @param original - The saved definition of the slot it goes in
+ * @param slot - The slot it goes in
+ */
+void DeviceManager::updateInstalledDevice(DeviceConfig& config, DeviceConfig& original, uint8_t slot)
+{
+	// remove the device associated with the previous function of this slot
+	if (original.deviceFunction != config.deviceFunction)
+		uninstallDevice(original);
+
+	if (deviceType(config.deviceFunction) == DEVICETYPE_TEMP_SENSOR
+		&& installedDevices[config.deviceFunction].hw.calibration != config.hw.calibration) {
+		BasicTempSensor* previous = &unwrapSensor(config.deviceFunction, *deviceTarget(config));
+		installDevice(config);
+		delete previous;
+	}
+
+	if (!isSameDevice(original, config) || original.hw.calibration != config.hw.calibration)
+		eepromManager.storeDevice(config, slot);
+
+	// A function belongs to one slot only
+	for (uint8_t other=0; other<Config::EepromFormat::MAX_DEVICES; other++) {
+		if (other != slot && eepromManager.fetchDevice(other).deviceFunction == config.deviceFunction) {
+			DeviceConfig empty;
+			eepromManager.storeDevice(empty, other);
+		}
 	}
 }
 
@@ -370,12 +458,18 @@ DeviceDefinition DeviceManager::readJsonIntoDeviceDef(const JsonDocument& doc) {
 		dev.deviceHardware = doc[DeviceDefinitionKeys::hardware].as<uint8_t>();
 	}
 
+	// Only the slot matters for removing a device
+	const bool removing = doc[DeviceDefinitionKeys::function].is<uint8_t>() && doc[DeviceDefinitionKeys::function].as<uint8_t>() == DEVICE_NONE;
+
 	const char* address = doc[DeviceDefinitionKeys::address].as<const char *>();
 
 	if(address) {
 	  switch(dev.deviceHardware) {
 		case DEVICE_HARDWARE_ONEWIRE_TEMP:
-			parseBytes(dev.address, address, 8);
+			if (!parseBytes(dev.address, address, 8) && !removing) {
+				Log.warning("Ignoring device: OneWire address is not 16 hex digits.\r\n");
+				return DeviceDefinition();	// Has no slot, so updateDeviceDefinition() does nothing with it
+			}
 			break;
 #ifdef HAS_BLUETOOTH
 		case DEVICE_HARDWARE_BLUETOOTH_INKBIRD:
@@ -398,14 +492,16 @@ DeviceDefinition DeviceManager::readJsonIntoDeviceDef(const JsonDocument& doc) {
   }
 
 	if(doc[DeviceDefinitionKeys::calibrateadjust].is<double>()) {
-		temperature tempDiff = 0;
-		char buff[10];
-		snprintf(buff, sizeof(buff), "%.6f", doc[DeviceDefinitionKeys::calibrateadjust].as<double>());
-		tempDiff = stringToTempDiff(buff);
-		dev.calibrationAdjust = fixed4_4(tempDiff >> (TEMP_FIXED_POINT_BITS - TEMP_CALIBRATION_OFFSET_PRECISION));
+		dev.calibrationAdjust = calibrationFromDisplay(doc[DeviceDefinitionKeys::calibrateadjust].as<double>(), tempControl.cc.tempFormat);
 	} else if(doc[DeviceDefinitionKeys::calibrateadjust].is<const char *>()) {
-		temperature tempDiff = stringToTempDiff(doc[DeviceDefinitionKeys::calibrateadjust].as<const char *>());
-		dev.calibrationAdjust = fixed4_4(tempDiff >> (TEMP_FIXED_POINT_BITS - TEMP_CALIBRATION_OFFSET_PRECISION));
+		const char* text = doc[DeviceDefinitionKeys::calibrateadjust].as<const char *>();
+		char* end;
+		const double offset = strtod(text, &end);
+		if (!removing && *text != '\0' && (end == text || *end != '\0' || !std::isfinite(offset))) {
+			Log.warning("Ignoring device: calibration is not a number.\r\n");
+			return DeviceDefinition();	// Has no slot, so updateDeviceDefinition() does nothing with it
+		}
+		dev.calibrationAdjust = calibrationFromDisplay(offset, tempControl.cc.tempFormat);
 	}
 
 	// dev.id defaults to -1, so if this fails, the device won't get processed by deviceManager.updateDeviceDefinition
@@ -467,7 +563,8 @@ void assignIfSet(int8_t value, uint8_t* target) {
  * \brief Safely updates the device definition.
  *
  * Only changes that result in a valid device, with no conflicts with other
- * devices are allowed.
+ * devices are allowed. A slot that is in use keeps its hardware until that
+ * device is removed.
  */
 DeviceConfig DeviceManager::updateDeviceDefinition(DeviceDefinition dev)
 {
@@ -541,14 +638,24 @@ DeviceConfig DeviceManager::updateDeviceDefinition(DeviceDefinition dev)
 	if (target.deviceFunction==DEVICE_NONE)
 		target.setDefaults();
 
+	// The client may not know that this slot is in use, so never replace what is installed there
+	if (original.deviceFunction != DEVICE_NONE && target.deviceFunction != DEVICE_NONE && !isSameHardware(original, target)) {
+		Log.warning("Ignoring device: slot %d is in use by another device, which has to be removed first.\r\n", dev.id);
+		return original;
+	}
+
 	bool valid = isDeviceValid(target, original, dev.id);
 	if (valid) {
-		// remove the device associated with the previous function
-		uninstallDevice(original);
-		// also remove any existing device for the new function, since install overwrites any existing definition.
-		uninstallDevice(target);
-		installDevice(target);
-		eepromManager.storeDevice(target, dev.id);
+		if (deviceTarget(target) != nullptr && isSameDevice(installedDevices[target.deviceFunction], target)) {
+			updateInstalledDevice(target, original, dev.id);
+		} else {
+			// remove the device associated with the previous function
+			uninstallDevice(original);
+			// also remove any existing device for the new function, since install overwrites any existing definition.
+			uninstallDevice(target);
+			installDevice(target);
+			eepromManager.storeDevice(target, dev.id);
+		}
 
 #ifdef HAS_BLUETOOTH
 		if(dev.deviceFunction == DEVICE_BEER_TEMP) {
@@ -779,7 +886,6 @@ device_slot_t findHardwareDevice(DeviceConfig& find)
  */
 inline void DeviceManager::readTempSensorValue(DeviceHardware hw_type, DeviceConfig::Hardware hw, char* out)
 {
-#if !BREWPI_SIMULATE
 	temperature temp = INVALID_TEMP;
 
 	if(hw_type == DEVICE_HARDWARE_ONEWIRE_TEMP) {
@@ -792,16 +898,17 @@ inline void DeviceManager::readTempSensorValue(DeviceHardware hw_type, DeviceCon
 	}
 #ifdef HAS_BLUETOOTH
 	else if(hw_type == DEVICE_HARDWARE_BLUETOOTH_INKBIRD) {
-		temp = bt_scanner.get_inkbird(hw.btAddress)->getTempFixedPoint();
+		inkbird* ib = bt_scanner.get_inkbird(hw.btAddress);
+		if (ib)
+			temp = ib->getTempFixedPoint();
 	} else if(hw_type == DEVICE_HARDWARE_BLUETOOTH_TILT) {
-		temp = bt_scanner.get_tilt(hw.btAddress)->getTempFixedPoint();
+		tilt* th = bt_scanner.get_tilt(hw.btAddress);
+		if (th)
+			temp = th->getTempFixedPoint();
 	}
 #endif
 
 	tempToString(out, temp, 3, 9);
-#else
-	strcpy(out, "0.00");
-#endif
 }
 
 
@@ -889,7 +996,6 @@ void DeviceManager::enumeratePinDevices(EnumerateHardware& h, EnumDevicesCallbac
  */
 void DeviceManager::enumerateOneWireDevices(EnumerateHardware& h, EnumDevicesCallback callback, JsonDocument* doc)
 {
-#if !BREWPI_SIMULATE
 	// Filter by pin if specified: we only have a single bus on oneWirePin.
 	if (h.pin != -1 && h.pin != oneWirePin) return;
 
@@ -902,7 +1008,6 @@ void DeviceManager::enumerateOneWireDevices(EnumerateHardware& h, EnumDevicesCal
 		addressToBytes(rec.deviceAddress, config.hw.address);
 		handleEnumeratedDevice(config, h, callback, doc);
 	});
-#endif
 }
 
 
@@ -975,7 +1080,85 @@ void DeviceManager::enumerateTplinkDevices(EnumerateHardware& h, EnumDevicesCall
 #endif
 
 /**
+ * \brief Check if the hardware of an installed device has been found since startup
+ *
+ * Nothing shows whether something is connected to a pin, so a pin always counts as found.
+ */
+static bool isHardwareFound(const DeviceConfig& config)
+{
+	switch (config.deviceHardware) {
+		case DEVICE_HARDWARE_ONEWIRE_TEMP:
+			return ow_scanner.get_by_bytes(config.hw.address) != nullptr;
+#ifdef HAS_BLUETOOTH
+		case DEVICE_HARDWARE_BLUETOOTH_INKBIRD:
+			return bt_scanner.get_inkbird(config.hw.btAddress) != nullptr;
+		case DEVICE_HARDWARE_BLUETOOTH_TILT:
+			return bt_scanner.get_tilt(config.hw.btAddress) != nullptr;
+#endif
+#ifdef EXTERN_SENSOR_ACTUATOR_SUPPORT
+		case DEVICE_HARDWARE_TPLINK_SWITCH:
+			return tp_link_scanner.get_tplink_plug(config.hw.tplink_mac, config.hw.tplink_child_id) != nullptr;
+#endif
+		default:
+			return true;
+	}
+}
+
+
+/**
+ * \brief Check if the list of devices already has the one in this slot
+ */
+static bool isListed(const JsonDocument& doc, device_slot_t slot)
+{
+	for (JsonObjectConst device : doc.as<JsonArrayConst>()) {
+		if (device[DeviceDefinitionKeys::index].as<int>() == slot)
+			return true;
+	}
+	return false;
+}
+
+
+/**
+ * \brief Add the installed devices that are not in the list yet
+ *
+ * Clients pick a free slot from the list, so every slot in use has to be in it. The scanners leave out a device that has
+ * not been found since startup, and all but the first of the slots that hold the same hardware.
+ *
+ * \param h - Hardware spec, used to filter devices the same way as those that were found
+ * \param doc - JsonDocument with the devices that were found
+ */
+void DeviceManager::enumerateInstalledDevices(EnumerateHardware& h, JsonDocument& doc)
+{
+	if (h.unused)
+		return;
+
+	for (device_slot_t slot=0; slot<Config::EepromFormat::MAX_DEVICES; slot++) {
+		DeviceConfig config = eepromManager.fetchDevice(slot);
+		if (config.deviceFunction == DEVICE_NONE || isListed(doc, slot))
+			continue;
+		if (h.hardware != -1 && h.hardware != config.deviceHardware)
+			continue;
+		// Wireless devices have no pin, so this filter does not apply to them
+		if (h.pin != -1 && h.pin != config.hw.pinNr && (isDigitalPin(config.deviceHardware) || isOneWire(config.deviceHardware)))
+			continue;
+		if (h.function && !isAssignable(deviceType(DeviceFunction(h.function)), config.deviceHardware))
+			continue;
+
+		char value[10] = "";
+		if (h.values && deviceType(config.deviceFunction) == DEVICETYPE_TEMP_SENSOR)
+			readTempSensorValue(config.deviceHardware, config.hw, value);
+
+		serializeJsonDevice(doc, slot, config, value);
+		if (!isHardwareFound(config))
+			doc[doc.size() - 1][DeviceDefinitionKeys::missing] = true;
+	}
+}
+
+
+/**
  * \brief Output devices matching hardware spec passed in
+ *
+ * These are the devices that were found, and the installed ones whether they were found or not.
  */
 void DeviceManager::enumerateHardware(JsonDocument& doc, EnumerateHardware spec)
 {
@@ -1004,6 +1187,7 @@ void DeviceManager::enumerateHardware(JsonDocument& doc, EnumerateHardware spec)
 	}
 #endif
 
+	enumerateInstalledDevices(spec, doc);
 }
 
 /**

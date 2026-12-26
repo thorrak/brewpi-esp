@@ -30,7 +30,6 @@
 
 #include "Display.h"
 #include "DisplayLcd.h"
-#include "Menu.h"
 #include "TempControl.h"
 #include "TemperatureFormats.h"
 #include "Pins.h"
@@ -92,7 +91,7 @@ void LcdDisplay::reset(){
 void LcdDisplay::printAllTemperatures(){
 	// alternate between beer and room temp
 	if (flags & LCD_FLAG_ALTERNATE_ROOM) {
-		bool displayRoom = ((ticks.seconds()&0x08)==0) && !BREWPI_SIMULATE && tempControl.ambientSensor->isConnected();
+		bool displayRoom = ((ticks.seconds()&0x08)==0) && tempControl.ambientSensor->isConnected();
 		if (displayRoom ^ ((flags & LCD_FLAG_DISPLAY_ROOM)!=0)) {	// transition
 			flags = displayRoom ? flags | LCD_FLAG_DISPLAY_ROOM : flags & ~LCD_FLAG_DISPLAY_ROOM;
 			printStationaryText();
@@ -104,19 +103,6 @@ void LcdDisplay::printAllTemperatures(){
 	printFridgeTemp();
 	printFridgeSet();
 }
-
-/**
- * \brief Set the display configuration flags
- *
- * Updates the display configuration and then forces a redraw.
- * @param newFlags - New flag values
- */
-void LcdDisplay::setDisplayFlags(uint8_t newFlags) {
-	flags = newFlags;
-	printStationaryText();
-	printAllTemperatures();
-}
-
 
 /**
  * Print beer temperature

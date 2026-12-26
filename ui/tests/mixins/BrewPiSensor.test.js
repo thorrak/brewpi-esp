@@ -35,6 +35,19 @@ describe('BrewPiSensor', () => {
         });
     });
 
+    it('knows when the controller has not found an installed device, and does not send that back', () => {
+        const device_spec = { c: 1, b: 0, f: 3, h: 7, p: 0, x: false, d: false, a: '68:FF:7B:A0:3D:03', n: '01', i: 4 };
+        const found = new BrewPiSensor();
+        found.convertFromBrewPi(device_spec);
+        expect(found.missing).toBe(false);
+
+        const missing = new BrewPiSensor();
+        missing.convertFromBrewPi({ ...device_spec, m: true });
+        expect(missing.missing).toBe(true);
+        expect(missing.device_function).toBe('cooling_switch');
+        expect(missing.convertToBrewPi()).toEqual(device_spec);
+    });
+
     it('can convert to BrewPi device spec', () => {
         const sensor = new BrewPiSensor();
         sensor.chamber = 1;

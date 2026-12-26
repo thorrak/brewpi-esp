@@ -16,7 +16,6 @@
 
 #include "Display.h"
 #include <driver/gpio.h>
-#include "Menu.h"
 
 #include "DisplayTFT_ILI.h"
 
@@ -146,7 +145,7 @@ void LcdDisplay::reset(){
 void LcdDisplay::printAllTemperatures(){
     // alternate between beer and room temp
     if (flags & LCD_FLAG_ALTERNATE_ROOM) {
-        bool displayRoom = ((ticks.seconds()&0x08)==0) && !BREWPI_SIMULATE && tempControl.ambientSensor->isConnected();
+        bool displayRoom = ((ticks.seconds()&0x08)==0) && tempControl.ambientSensor->isConnected();
         if (displayRoom ^ ((flags & LCD_FLAG_DISPLAY_ROOM)!=0)) {	// transition
             flags = displayRoom ? flags | LCD_FLAG_DISPLAY_ROOM : flags & ~LCD_FLAG_DISPLAY_ROOM;
             printStationaryText();
@@ -161,12 +160,6 @@ void LcdDisplay::printAllTemperatures(){
 #ifdef HAS_BLUETOOTH
     printGravity();
 #endif
-}
-
-void LcdDisplay::setDisplayFlags(uint8_t newFlags) {
-    flags = newFlags;
-    printStationaryText();
-    printAllTemperatures();
 }
 
 
@@ -496,7 +489,7 @@ void LcdDisplay::printGravity(){
     tft->setCursor(GRAVITY_START_X, GRAVITY_HEADER_START_Y);
 
     tilt* grav_sensor = bt_scanner.get_tilt(extendedSettings.tiltGravSensor);
-    if(grav_sensor != nullptr) {
+    if(grav_sensor != nullptr && grav_sensor->hasRecentGravity()) {
         tft->print("Gravity");
 
         // Print the Gravity

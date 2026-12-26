@@ -33,29 +33,23 @@ int main(int argc, char **argv) {
     WaterTest::program.startControllerRun(Native::clock / 1e6, 1);
     WaterTest::program.targetC = 19.75;
     WaterTest::program.deadline = Native::clock / 1e6 + controllerSeconds;
-    if (scenario == "phase_failure") {
-      const auto previousRecords = WaterTest::recordCount;
+    if (scenario == "phase_reserved") {
+      // Field tests failed when this allocation was made hours into the test.
+      // The block is now reserved at start, so a run starts even when the heap
+      // can no longer supply it, and nothing is allocated for the run itself.
+      const auto attemptsAtStart = ControllerMemoryTest::attempts;
+      assert(attemptsAtStart == 1 && WaterTest::controllerStorage);
       ControllerMemoryTest::failAllocation = true;
-      WaterTest::program.pump = true;
-      WaterTest::program.pulseStarted = Native::clock / 1e6;
-      tempControl.cooler->setActive(true);
       WaterTest::tick();
-      assert(!WaterTest::active() && WaterTest::controlOwned());
-      assert(!WaterTest::physicalPump() && !WaterTest::physicalHeat());
-      assert(tempControl.cs.mode == Modes::off);
-      assert(WaterTest::recordCount > previousRecords);
-      assert(fs_exists(WaterTest::journalPath));
-      assert(WaterTest::terminal["outcome"] == "failed");
-      assert(WaterTest::terminal["controllers"][0]["initialized"] == false);
-      assert(WaterTest::reason.find("Not enough free memory") != std::string::npos);
-      JsonDocument saved;
-      assert(WaterTest::loadDocument(WaterTest::finishPath, saved));
-      assert(saved["error_detail"] == WaterTest::terminal["error_detail"]);
-      assert(saved["error_detail"].as<std::string>().find("retained") != std::string::npos);
-      JsonDocument status;
-      WaterTest::status(status);
-      assert(status["active"] == false && status["control_owned"] == true);
-      assert(status["can_start"] == false && status["can_resume"] == true);
+      assert(ControllerMemoryTest::attempts == attemptsAtStart);
+      assert(WaterTest::active() && WaterTest::testController);
+      assert(!WaterTest::controllerAllocationFailed);
+      std::string error;
+      assert(WaterTest::requestStop(error));
+      WaterTest::tick();
+      assert(!WaterTest::active() && !WaterTest::testController && !WaterTest::controllerStorage);
+      assert(WaterTest::terminal["controllers"][0]["initialized"] == true);
+      assert(WaterTest::reason.find("Not enough free memory") == std::string::npos);
     } else {
       WaterTest::testController = WaterTest::makeTestController(2, 2, WaterTest::testAlgorithm);
       assert(WaterTest::testController);
@@ -90,6 +84,6 @@ int main(int argc, char **argv) {
       assert(!WaterTest::physicalPump() && !WaterTest::physicalHeat());
     }
   }
-  assert(!WaterTest::program.hasHistory());
+  assert(!WaterTest::program.hasHistory() && !WaterTest::controllerStorage);
   std::cout << scenario << " passed\n";
 }

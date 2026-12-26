@@ -215,7 +215,7 @@ struct DeviceDefinition {
 	int8_t pio=0;
 	int8_t deactivate=0;
 	int8_t calibrationAdjust=0;
-	DeviceAddress address={0};
+	DeviceAddress address={0xFF};	// This first byte means that no address was given
 #ifdef HAS_BLUETOOTH
 	NimBLEAddress btAddress;
 #endif
@@ -338,12 +338,16 @@ private:
 	static void enumerateTplinkDevices(EnumerateHardware& h, EnumDevicesCallback callback, JsonDocument* doc);
 #endif
 
+	static void enumerateInstalledDevices(EnumerateHardware& h, JsonDocument& doc);
+
 	static void outputEnumeratedDevices(DeviceConfig* config, void* pv, JsonDocument* doc);
 	static void handleEnumeratedDevice(DeviceConfig config, EnumerateHardware& h, EnumDevicesCallback callback, JsonDocument* doc);
 	static void readTempSensorValue(DeviceHardware hw_type, DeviceConfig::Hardware hw, char* out);
 	static void outputRawDeviceValue(DeviceConfig* config, void* pv, JsonDocument* doc);
 
   	static void readJsonIntoDeviceDisplay(DeviceDisplay&);
+
+	static void updateInstalledDevice(DeviceConfig& config, DeviceConfig& original, uint8_t slot);
 
 	static void* createDevice(DeviceConfig& config, DeviceType dc);
 	static void* createOneWireGPIO(DeviceConfig& config, DeviceType dt);
