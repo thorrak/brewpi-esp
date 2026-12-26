@@ -15,6 +15,15 @@ void tilt::update(TiltColor color_index, uint16_t temp, uint16_t grav, uint8_t i
         tilt_pro = false;
     }
 
+    if (i_tx_pwr==197)
+        m_has_sent_197 = true;
+    else {
+        if (m_has_sent_197)
+            receives_battery = true;
+        if (receives_battery) 
+            battery_weeks = i_tx_pwr;
+    }
+
     rawTemp=temp;
     rawGravity=grav;
     m_lastUpdate = esp_timer_get_time();

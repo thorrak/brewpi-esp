@@ -92,6 +92,14 @@ Snapshot snapshot() {
 }
 }
 
+void printMem() {
+    const uint32_t free = esp_get_free_heap_size();
+    const uint32_t max = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+    const uint8_t frag = 100 - (max * 100) / free;
+    printf("Free Heap: %lu, Largest contiguous block: %lu, Frag: %u%%\r\n",
+           (unsigned long)free, (unsigned long)max, frag);
+}
+
 /**
  * \brief Restart the board
  */
