@@ -43,6 +43,20 @@ def main():
             "esp_err_t httpServer::parseJsonBody(",
             "template<bool (*Handler)(const JsonDocument&, bool)>",
         )))
+        guarded = Path(temporary) / "production_get_handler.h"
+        guarded.write_text(source[source.index("constexpr size_t pageMinimumFree"):].split("\n", 1)[0] + "\n" +
+                           "\n".join(production_function(source, signature) for signature in (
+                               "static bool memoryIsLow(",
+                               "template<void (*Handler)(JsonDocument&), bool evenWhenMemoryIsLow",
+                               "static esp_err_t water_test_status(",
+                           )))
+        get_binary = Path(temporary) / "get_test"
+        subprocess.run([
+            os.environ.get("CXX", "c++"), "-std=c++17", "-O2", "-Wall", "-Wextra",
+            "-Werror", "-pedantic", "-I", temporary, "-I", str(json_headers),
+            str(HERE / "get_handler_test.cpp"), "-o", str(get_binary),
+        ], check=True)
+        subprocess.run([str(get_binary)], check=True)
         put_binary = Path(temporary) / "put_test"
         subprocess.run([
             os.environ.get("CXX", "c++"), "-std=c++17", "-O2", "-Wall", "-Wextra",

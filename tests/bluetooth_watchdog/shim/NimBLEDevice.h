@@ -33,9 +33,11 @@ struct NimBLEScan {
     void setScanCallbacks(NimBLEScanCallbacks *value) { callbacks = value; }
     void setMaxResults(int) {}
     void setActiveScan(bool) {}
-    bool isScanning() const { return true; }
-    bool start(uint32_t, bool, bool) { return true; }
-    void stop() {}
+    bool scanning = false;
+    unsigned starts = 0, stops = 0;
+    bool isScanning() const { return scanning; }
+    bool start(uint32_t, bool, bool) { ++starts; return scanning = true; }
+    void stop() { ++stops; scanning = false; }
     void clearResults() {}
 };
 

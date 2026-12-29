@@ -17,6 +17,7 @@ public:
     btScanner();
     void init();
     bool scan();
+    void pause();  // Call on every loop pass while scanning should stay off. scan() starts it again.
 
     inkbird* get_or_create_inkbird(const NimBLEAddress devAddress);
     inkbird* get_inkbird(const NimBLEAddress devAddress);

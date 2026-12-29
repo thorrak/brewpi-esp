@@ -14,6 +14,10 @@ void tick();
 bool active();
 // Includes queued start and completed test held OFF awaiting explicit resume.
 bool controlOwned();
+// True while Bluetooth scanning should stay off: it shares the radio with WiFi, and
+// packets held up by a scan arrive in bursts that a test has no memory for. False
+// once control is resumed, because a Bluetooth probe may be needed again.
+bool needsRadio();
 bool requestStart(JsonVariantConst body, std::string &error);
 bool requestStop(std::string &error);
 bool requestResume(JsonVariantConst body, std::string &error);

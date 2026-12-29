@@ -6,5 +6,7 @@
 
 namespace HttpJsonResponse {
 esp_err_t send(httpd_req_t* request, JsonDocument& document);
+// Replies 503. Uses no memory from the heap beyond what the network needs to send it.
+esp_err_t sendNoMemory(httpd_req_t* request);
 }
 #endif

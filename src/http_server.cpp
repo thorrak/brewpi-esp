@@ -82,12 +82,23 @@ esp_err_t httpServer::parseJsonBody(httpd_req_t *req, JsonDocument &doc) {
 }
 
 
+// Building a page takes about 4 KB, and a failed allocation in a std::string
+// restarts the board. Refusing the page instead leaves what remains to a Chill
+// Test and its upload; the browser asks again.
+constexpr size_t pageMinimumFree = 8192, pageMinimumBlock = 2048;
+static bool memoryIsLow() {
+    return heap_caps_get_free_size(MALLOC_CAP_8BIT) < pageMinimumFree ||
+           heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < pageMinimumBlock;
+}
+
+
 // ============================================================================
 // GET JSON handler template
 // ============================================================================
 
-template<void (*Handler)(JsonDocument&)>
+template<void (*Handler)(JsonDocument&), bool evenWhenMemoryIsLow = false>
 static esp_err_t get_json_handler(httpd_req_t *req) {
+    if (!evenWhenMemoryIsLow && memoryIsLow()) return HttpJsonResponse::sendNoMemory(req);
     JsonDocument doc;
     Handler(doc);
     return httpServer::sendJsonDoc(req, doc);
@@ -895,7 +906,7 @@ void heap(JsonDocument &doc) {
     Log.verbose("Serving heap information.\r\n");
     const uint32_t free = esp_get_free_heap_size();
     const uint32_t max = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
-    const uint8_t frag = 100 - (max * 100) / free;
+    const uint8_t frag = free ? 100 - (max * 100) / free : 0;
     doc["free"] = free;
     doc["max"] = max;
     doc["frag"] = frag;
@@ -1040,11 +1051,13 @@ esp_err_t httpServer::handleFileRead(httpd_req_t *req, const char* path) {
 
 // Handler for static file routes (serves /index.html for SPA routes)
 esp_err_t httpServer::static_file_handler(httpd_req_t *req) {
+    if (memoryIsLow()) return HttpJsonResponse::sendNoMemory(req);
     return handleFileRead(req, "/index.html");
 }
 
 // 404 handler — tries filesystem, otherwise sends 404
 esp_err_t httpServer::not_found_handler(httpd_req_t *req, httpd_err_code_t err) {
+    if (memoryIsLow()) return HttpJsonResponse::sendNoMemory(req);
     if (handleFileRead(req, req->uri) == ESP_OK) {
         return ESP_OK;
     }
@@ -1090,6 +1103,7 @@ static esp_err_t water_test_action(httpd_req_t *req) {
 }
 
 static esp_err_t water_test_status(httpd_req_t *req) {
+    if (memoryIsLow()) return HttpJsonResponse::sendNoMemory(req);
     JsonDocument doc;
     WaterTest::status(doc);
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -1132,7 +1146,7 @@ void httpServer::setJsonPages() {
         { "/api/extended/",          get_json_handler<serveExtendedSettings> },
         { "/api/upstream/",          get_json_handler<serveUpstreamSettings> },
         { "/api/uptime/",            get_json_handler<uptime> },
-        { "/api/heap/",              get_json_handler<heap> },
+        { "/api/heap/",              get_json_handler<heap, true> },
         { "/api/health/",            get_json_handler<health> },
         { "/api/resetreason/",       get_json_handler<reset_reason> },
     };

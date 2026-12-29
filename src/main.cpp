@@ -290,10 +290,14 @@ void brewpiLoop()
   CommandProcessor::receiveCommand();
 
 #ifdef HAS_BLUETOOTH
-if(bt_scanner.scanning_failed()) {
-  esp_restart();
-}
-  bt_scanner.scan();        // Check/restart scan 
+  if (WaterTest::needsRadio()) {
+    bt_scanner.pause();
+  } else {
+    if (bt_scanner.scanning_failed()) {
+      esp_restart();
+    }
+    bt_scanner.scan();        // Check/restart scan
+  }
 #endif
 
 #ifdef EXTERN_SENSOR_ACTUATOR_SUPPORT

@@ -77,6 +77,7 @@ void start() {
   assert(WaterTest::controlOwned());
   WaterTest::tick();
   assert(WaterTest::active() && WaterTest::program.hasHistory());
+  assert(WaterTest::needsRadio());
   assert(!WaterTest::physicalPump());
   assert(WaterTest::manifest["test_id"].as<std::string>().size() == 36);
   assert(WaterTest::manifest["test_id"].as<std::string>().find('\0') == std::string::npos);
@@ -119,6 +120,8 @@ void uploadOnce() {
 }
 void runScheduledUpload() {
   assert(Native::scheduledTask && WaterTest::uploaderTaskActive);
+  // Bluetooth stays off for the upload, unless control was resumed meanwhile.
+  assert(WaterTest::needsRadio() == (WaterTest::active() || WaterTest::controlOwned()));
   const auto deleted = Native::taskDeletes;
   Native::delays = 10000;
   try {
@@ -128,6 +131,7 @@ void runScheduledUpload() {
   }
   assert(Native::taskDeletes == deleted + 1 && Native::scheduledTask == nullptr);
   assert(!WaterTest::uploaderTaskActive && !WaterTest::uploaderBusy && Native::uploadWorkspace == nullptr);
+  assert(WaterTest::needsRadio() == WaterTest::active());
 }
 void finishEligibleStopped() {
   completeFirstPulse();
@@ -790,6 +794,21 @@ int main(int argc, char **argv) {
     assert(WaterTest::program.phase == Phase::Finished && WaterTest::program.totalPump == 10);
     verifyJournal();
     submit();
+  } else if (scenario == "bluetooth_during_upload") {
+    assert(!WaterTest::needsRadio());
+    start();
+    finishEligibleStopped();
+    assert(!WaterTest::needsRadio()); // nothing to send yet
+    WaterTest::startBackgroundServices();
+    WaterTest::tick();
+    assert(WaterTest::uploaderTaskActive && WaterTest::controlOwned() && WaterTest::needsRadio());
+    // Resumed control may depend on a Bluetooth probe, so it does not wait for the upload.
+    JsonDocument resume;
+    assert(WaterTest::requestResume(resume, error));
+    WaterTest::tick();
+    assert(WaterTest::uploaderTaskActive && !WaterTest::controlOwned() && !WaterTest::needsRadio());
+    runScheduledUpload();
+    assert(WaterTest::uploadState == "submitted" && !WaterTest::needsRadio());
   } else if (scenario == "resume_pending_upload") {
     start();
     finishEligibleStopped();

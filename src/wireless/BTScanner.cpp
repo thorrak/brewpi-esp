@@ -192,6 +192,13 @@ bool btScanner::scan()
     return false;  //Scan failed to start
 }
 
+void btScanner::pause()
+{
+    if (shouldRun && NimBLEDevice::getScan()->isScanning())
+        NimBLEDevice::getScan()->stop();
+    last_detected_device_at = 0;  // Silence is expected now, so it must not count as a failed scanner
+}
+
 inkbird* btScanner::get_inkbird(const NimBLEAddress devAddress)
 {
     for(inkbird & ib : lInkbirds) {

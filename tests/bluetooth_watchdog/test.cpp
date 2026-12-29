@@ -51,6 +51,29 @@ int main(int argc, char **argv) {
         // An advertisement can arrive after the loop has read the clock.
         --native_now_us;
         assert(!bt_scanner.scanning_failed());
+    } else if (scenario == "paused") {
+        // A Chill Test keeps the scanner off for hours. That silence must not restart the board.
+        NimBLEScan &radio = *NimBLEDevice::getScan();
+        native_now_us = 3600 * second;
+        bt_scanner.scan();
+        advertise();
+        assert(radio.scanning && radio.starts == 1);
+        for (unsigned pass = 0; pass < 1000; ++pass) {
+            native_now_us += 30 * second;
+            bt_scanner.pause();
+            assert(!radio.scanning && radio.stops == 1);
+            assert(!bt_scanner.scanning_failed());
+            if (pass == 0) advertise(); // one that was on its way when the scan stopped
+        }
+        assert(!bt_scanner.scanning_failed());
+        native_now_us += 24 * 3600 * second;
+        assert(!bt_scanner.scanning_failed());
+        // Scanning starts again afterwards, and the watchdog with it.
+        bt_scanner.scan();
+        assert(radio.scanning && radio.starts == 2);
+        advertise();
+        native_now_us += threshold + 1;
+        assert(bt_scanner.scanning_failed());
     } else {
         assert(scenario == "still_heard");
         for (unsigned n = 0; n < 1000; ++n) {

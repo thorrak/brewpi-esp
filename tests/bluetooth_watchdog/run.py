@@ -24,7 +24,7 @@ def main():
             str(ROOT / "src/wireless/BTScanner.cpp"), str(HERE / "test.cpp"), "-o", str(binary),
         ], check=True)
         # One process per scenario: the scanner keeps its state for the boot.
-        for scenario in ("nothing_heard", "heard_then_silent", "still_heard"):
+        for scenario in ("nothing_heard", "heard_then_silent", "still_heard", "paused"):
             subprocess.run([str(binary), scenario], check=True)
     print("Bluetooth scanner watchdog regressions passed.")
 

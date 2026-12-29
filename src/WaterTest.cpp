@@ -1623,6 +1623,12 @@ void init() {
 void startBackgroundServices() { backgroundServicesReady = true; }
 bool active() { return running.load(); }
 bool controlOwned() { return owned.load() || startupHold.load(); }
+bool needsRadio() {
+  if (!initialized)
+    return false;
+  Guard lock;
+  return running || (uploaderTaskActive && controlOwned());
+}
 void onSample(uint64_t address, int16_t raw, bool validReading, uint64_t conversion, uint64_t read) {
   if (!initialized)
     return;

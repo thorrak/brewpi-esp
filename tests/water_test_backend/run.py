@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory(prefix='water-test-backend-') as temp:
                  'slow_sensor_fault', 'slow_temperature_limit', 'slow_deadline', 'slow_on_edge',
                  'slow_phase', 'slow_storage_repair',
                  'queue_snapshot', 'slow_queue_overflow', 'queued_unexpected_output', 'cleanup_failure',
-                 'resume_pending_upload', 'independent_hardware_availability', 'configured_glycol_probe',
+                 'resume_pending_upload', 'bluetooth_during_upload', 'independent_hardware_availability', 'configured_glycol_probe',
                  'offline_12h_budget', 'finish_persistence_failure', 'receipt_persistence_failure',
                  'reserve_persistence_failure', 'controller_interrupted_status', 'controller_continuous_pulse_limit',
                  'controller_fast_loop_predictive', 'controller_fast_loop_dose',
