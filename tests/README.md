@@ -1,6 +1,7 @@
 # Native regression checks
 
-After building a firmware target to install ArduinoJson, run:
+After building a firmware target to install ArduinoJson and ESP-IDF, whose mbedTLS
+sources `tplink_klap` compiles, run:
 
 ```sh
 python3 tests/run_native.py
