@@ -8,6 +8,9 @@
 #include "Version.h"
 #include "WaterTestCore.h"
 #include "WaterTestControllerSnapshot.h"
+#ifdef CHILL_TEST_FAKE_WATER
+#include "WaterTestFakeWater.h"
+#endif
 #include "WaterTestProtocol.h"
 #include "WaterTestReserve.h"
 #include "WaterTestStorage.h"
@@ -176,12 +179,21 @@ uint64_t lastRecordUs = 0;
 uint64_t lastLoggedRead[2] = {}, nextSparseRead[2] = {}, denseUntilUs = 0;
 uint32_t denseRecords = 0;
 char recordingBoot[37] = {};
+#ifdef CHILL_TEST_FAKE_WATER
+WaterTestFakeWater fakeWater;
+WaterTestFakeClock fakeClock;
+uint64_t lastRealReadUs = 0, nextFakeReadUs = 0;
+#endif
 
 struct Guard {
   Guard() { xSemaphoreTakeRecursive(mutex, portMAX_DELAY); }
   ~Guard() { xSemaphoreGiveRecursive(mutex); }
 };
+#ifdef CHILL_TEST_FAKE_WATER
+uint64_t nowUs() { return fakeClock.at(esp_timer_get_time()); }
+#else
 uint64_t nowUs() { return static_cast<uint64_t>(esp_timer_get_time()); }
+#endif
 void uuid(char *out) {
   uint8_t bytes[16];
   esp_fill_random(bytes, sizeof(bytes));
@@ -933,6 +945,11 @@ void startRun(const std::string &payload) {
   std::fill_n(controllerCheckpointed, controllerRunCount, false);
   recordedRole = Role::Complete;
   program.lastSample = cached(beerAddress)->lastGood.read / 1e6;
+#ifdef CHILL_TEST_FAKE_WATER
+  fakeWater.start(nowUs() / 1e6, cached(beerAddress)->lastGood.raw);
+  lastRealReadUs = esp_timer_get_time();
+  nextFakeReadUs = nowUs() + WaterTestFakeClock::readingGapUs;
+#endif
   reason.clear();
   uploadState = "pending";
   uploadError.clear();
@@ -946,6 +963,9 @@ void startRun(const std::string &payload) {
 // Apply relay changes before any potentially blocking journal operation. The
 // captured edge time is preserved even when the subsequent flash write is slow.
 bool applyOutputs() {
+#ifdef CHILL_TEST_FAKE_WATER
+  fakeWater.advance(nowUs() / 1e6, physicalPump());
+#endif
   const bool changed = physicalPump() != program.pump;
   if (tempControl.cooler)
     tempControl.cooler->setActive(program.pump);
@@ -1782,6 +1802,9 @@ void tick() {
   if (!initialized)
     return;
   Guard lock;
+#ifdef CHILL_TEST_FAKE_WATER
+  fakeClock.pass(esp_timer_get_time(), running);
+#endif
   serviceProgram(false);
   Sample sample;
   // Snapshot the queue so concurrent acquisition cannot indefinitely extend a
@@ -1789,9 +1812,31 @@ void tick() {
   for (size_t pending = uxQueueMessagesWaiting(samples); pending; --pending) {
     if (xQueueReceive(samples, &sample, 0) != pdPASS)
       break;
+#ifdef CHILL_TEST_FAKE_WATER
+    if (running && sample.valid && sample.address == beerAddress) {
+      lastRealReadUs = sample.read;
+      if (WaterTestFakeClock::speed > 1)
+        continue; // made up below, at the pace of the faster clock
+      fakeWater.advance(nowUs() / 1e6, physicalPump());
+      sample.raw = fakeWater.raw();
+    }
+    sample.read = fakeClock.at(sample.read);
+    sample.conversion = fakeClock.at(sample.conversion);
+#endif
     processSample(sample);
     serviceProgram(false);
   }
+#ifdef CHILL_TEST_FAKE_WATER
+  if (WaterTestFakeClock::speed > 1 && running &&
+      esp_timer_get_time() - lastRealReadUs <= OneWireSensorPolicy::connectedTimeoutUs) {
+    const uint64_t until = nowUs();
+    for (; running && nextFakeReadUs <= until; nextFakeReadUs += WaterTestFakeClock::readingGapUs) {
+      fakeWater.advance(nextFakeReadUs / 1e6, physicalPump());
+      processSample({beerAddress, nextFakeReadUs - 750000, nextFakeReadUs, fakeWater.raw(), true});
+      serviceProgram(false);
+    }
+  }
+#endif
   if (!queuedStart.empty()) {
     std::string payload;
     payload.swap(queuedStart);
