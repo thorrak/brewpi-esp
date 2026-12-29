@@ -7,7 +7,12 @@
       <div class="py-4">
 
         <div>
-          <form class="space-y-8 divide-y divide-gray-200" @submit.prevent="submitForm" data-form-type="other">
+          <div v-if="UpstreamSettingsStore.upstreamSettingsError && !UpstreamSettingsStore.hasUpstreamSettings" role="alert" class="mb-6 rounded-md bg-red-50 p-4">
+            <p class="text-sm text-red-700">{{ $t("extended_settings.load_failed") }}</p>
+            <button type="button" @click="loadSettings()" class="mt-3 inline-flex justify-center rounded-md border border-gray-300 bg-white py-2 px-4 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2">{{ $t("extended_settings.retry_load") }}</button>
+          </div>
+
+          <form v-if="settingsLoaded && UpstreamSettingsStore.hasUpstreamSettings" class="space-y-8 divide-y divide-gray-200" @submit.prevent="submitForm" data-form-type="other">
 
             <div class="space-y-8 divide-y divide-gray-200">
 
@@ -303,26 +308,30 @@ const UpstreamSettingsStore = useUpstreamSettingsStore();  // Updated in Upstrea
 
 let loader;
 
+// Until then the form says that no Fermentrack is in use, and saving that would disconnect the controller from it
+let settingsLoaded = ref(false);
+
 
 onMounted(() => {
   // Retrieve initial data
-  loader = $loading.show({});
-  UpstreamSettingsStore.getUpstreamSettings().then(() => {
-    loader.hide();
-
-    if(UpstreamSettingsStore.upstreamHost === ft_net_host && UpstreamSettingsStore.upstreamPort === ft_net_port) {
-      selectedSettingSet.value = upstreamSettingsSets[1];
-    } else if(UpstreamSettingsStore.upstreamHost !== "") {
-      selectedSettingSet.value = upstreamSettingsSets[2];
-    } else {
-      selectedSettingSet.value = upstreamSettingsSets[0];
-    }
-
-  }).catch(() => {
-    loader.hide();
-  });
+  loadSettings();
 });
 
+async function loadSettings() {
+  loader = $loading.show({});
+  await UpstreamSettingsStore.getUpstreamSettings();
+  loader.hide();
+  if(!UpstreamSettingsStore.hasUpstreamSettings) return;
+
+  if(UpstreamSettingsStore.upstreamHost === ft_net_host && UpstreamSettingsStore.upstreamPort === ft_net_port) {
+    selectedSettingSet.value = upstreamSettingsSets[1];
+  } else if(UpstreamSettingsStore.upstreamHost !== "") {
+    selectedSettingSet.value = upstreamSettingsSets[2];
+  } else {
+    selectedSettingSet.value = upstreamSettingsSets[0];
+  }
+  settingsLoaded.value = true;
+}
 
 
 async function submitForm() {

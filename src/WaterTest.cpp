@@ -8,7 +8,11 @@
 #include "Version.h"
 #include "WaterTestCore.h"
 #include "WaterTestControllerSnapshot.h"
+#ifdef CHILL_TEST_FAKE_WATER
+#include "WaterTestFakeWater.h"
+#endif
 #include "WaterTestProtocol.h"
+#include "WaterTestReserve.h"
 #include "WaterTestStorage.h"
 #include "WaterTestTransport.h"
 #include "WaterTestUpload.h"
@@ -61,7 +65,7 @@ SemaphoreHandle_t mutex = nullptr;
 QueueHandle_t samples = nullptr;
 std::atomic<bool> initialized{false}, owned{false}, running{false}, overflow{false};
 // An interrupted save before acquisition started must not resume normal control
-// on boot, but an explicit new Start may replace its empty recording.
+// on boot, but an explicit resume or new Start may discard its empty recording.
 std::atomic<bool> startupHold{false};
 std::atomic<bool> uploaderBusy{false};
 std::atomic<bool> backgroundServicesReady{false};
@@ -71,17 +75,49 @@ constexpr uint64_t uploaderRetryUs = 30000000;
 Cache cache[Config::EepromFormat::MAX_DEVICES];
 Program program;
 Role recordedRole = Role::Complete;
+// Memory a test needs hours after it starts is taken at start, while the heap
+// is healthy. Field tests failed 1.5 and 4 hours in, once BLE scanning and web
+// traffic had fragmented the heap: neither the ~6 KiB controller nor the 1 KiB
+// JSON pool pages of a controller checkpoint could be allocated any more.
+// The finish document needs no reserve: finishRun releases the 8 KiB history
+// before building it.
+// The controller lives in controllerStorage; the deleter only ends its lifetime.
 struct TestControllerDeleter {
   void operator()(GlycolCooling::Controller *controller) const {
-    if (controller) {
+    if (controller)
       controller->~Controller();
-      std::free(controller);
-    }
   }
 };
+constexpr size_t scratchJsonBytes = sizeof(void *) > 4 ? 8192 : 4096; // one checkpoint document
+void *controllerStorage = nullptr; // reused by the preview and both runs
+WaterTestReserve::Allocator scratchMemory;
+constexpr const char *controllerAllocationMessage =
+    "Not enough free memory to start the cooling algorithm. Cooling has stopped; the recorded test data is retained.";
 using TestControllerPtr = std::unique_ptr<GlycolCooling::Controller, TestControllerDeleter>;
 TestControllerPtr testController;
 bool controllerAllocationFailed = false;
+// Shown after the test ends even if the finish document could not hold it.
+uint32_t finishedElapsed = 0;
+void releaseTestMemory() {
+  testController.reset();
+  std::free(controllerStorage);
+  controllerStorage = nullptr;
+  std::free(scratchMemory.detach());
+}
+bool reserveTestMemory() {
+  releaseTestMemory();
+  // This ESP toolchain implements nothrow new through throwing new; allocation
+  // failure would still abort when C++ exceptions are disabled. The constructor
+  // only initializes fixed storage, so check malloc before placement construction.
+  controllerStorage = std::malloc(sizeof(GlycolCooling::Controller));
+  void *scratch = controllerStorage ? std::malloc(scratchJsonBytes) : nullptr;
+  if (!scratch || !scratchMemory.attach(scratch, scratchJsonBytes)) {
+    std::free(scratch);
+    releaseTestMemory();
+    return false;
+  }
+  return true;
+}
 GlycolCooling::Algorithm testAlgorithm = GlycolCooling::Algorithm::PredictiveCoast;
 uint64_t lastControllerRecordUs = 0;
 double lastControllerStep = -1;
@@ -143,12 +179,21 @@ uint64_t lastRecordUs = 0;
 uint64_t lastLoggedRead[2] = {}, nextSparseRead[2] = {}, denseUntilUs = 0;
 uint32_t denseRecords = 0;
 char recordingBoot[37] = {};
+#ifdef CHILL_TEST_FAKE_WATER
+WaterTestFakeWater fakeWater;
+WaterTestFakeClock fakeClock;
+uint64_t lastRealReadUs = 0, nextFakeReadUs = 0;
+#endif
 
 struct Guard {
   Guard() { xSemaphoreTakeRecursive(mutex, portMAX_DELAY); }
   ~Guard() { xSemaphoreGiveRecursive(mutex); }
 };
+#ifdef CHILL_TEST_FAKE_WATER
+uint64_t nowUs() { return fakeClock.at(esp_timer_get_time()); }
+#else
 uint64_t nowUs() { return static_cast<uint64_t>(esp_timer_get_time()); }
+#endif
 void uuid(char *out) {
   uint8_t bytes[16];
   esp_fill_random(bytes, sizeof(bytes));
@@ -424,7 +469,7 @@ bool checkpointController() {
   const unsigned run = program.controllerRun;
   if (!run || !program.controllerRunEnded || controllerCheckpointed[run - 1])
     return true;
-  JsonDocument saved;
+  JsonDocument saved(&scratchMemory);
   controllerRunMetadata(saved.to<JsonObject>(), run);
   const bool ok = saveDocument(controllerPath(run), saved);
   controllerCheckpointed[run - 1] = ok;
@@ -450,7 +495,7 @@ void aggregateLegacyControllerResults() {
 void finishControllers() {
   auto results = terminal["controllers"].to<JsonArray>();
   for (unsigned run = 1; run <= controllerRunCount; ++run) {
-    JsonDocument saved;
+    JsonDocument saved(&scratchMemory);
     if (loadControllerCheckpoint(run, saved))
       results.add(saved.as<JsonObjectConst>());
     else if (run < program.controllerRun) {
@@ -538,6 +583,9 @@ void finishRun() {
     program.outcome = End::Failed;
     program.reason = Reason::StorageFailure;
   }
+  // The program has ended, so its history is dead weight. Release that 8 KiB
+  // block first: the finish document's pool pages can then always be placed.
+  program.releaseHistory();
   terminal.clear();
   common(terminal);
   terminal["outcome"] = endName(program.outcome);
@@ -548,7 +596,8 @@ void finishRun() {
   terminal["boot_id"] = recordingBoot;
   terminal["final_outputs"]["pump_on"] = false;
   terminal["final_outputs"]["heater_on"] = false;
-  terminal["elapsed_s"] = program.started > 0 ? uint32_t(nowUs() / 1e6 - program.started) : 0;
+  const uint32_t elapsed = program.started > 0 ? uint32_t(nowUs() / 1e6 - program.started) : 0;
+  terminal["elapsed_s"] = elapsed;
   terminal["response_settled"] = program.responseSettled;
   terminal["useful_response"] = program.usefulResponse;
   terminal["baseline_noise_c"] = program.noiseC;
@@ -565,10 +614,9 @@ void finishRun() {
     observation["reason"] = program.controllerFinalObservationCompleted ? "observation_complete" : reasonName(program.reason);
   }
   finishControllers();
-  testController.reset();
+  releaseTestMemory();
   if (controllerAllocationFailed)
-    terminal["error_detail"] = "Not enough free memory to start the cooling algorithm. Cooling has stopped; the "
-                               "recorded test data is retained.";
+    terminal["error_detail"] = controllerAllocationMessage;
   JsonObject bounds = terminal["final_seq_by_boot"].to<JsonObject>();
   closeJournal();
   bounds[recordingBoot] = recordCount ? int64_t(recordCount) - 1 : -1;
@@ -581,10 +629,12 @@ void finishRun() {
   }
   releaseMetadataReserve();
   terminalDurable = saveDocument(finishPath, terminal);
-  program.releaseHistory();
+  finishedElapsed = elapsed;
   uploadState = terminalDurable ? "pending" : "error";
   uploadError.clear();
-  reason = terminal["error_detail"] | reasonName(program.reason);
+  // Not read back from terminal: if that document overflowed, the specific
+  // reason would be lost exactly when it matters.
+  reason = controllerAllocationFailed ? controllerAllocationMessage : reasonName(program.reason);
   if (!terminalDurable)
     uploadError = "The recording is retained; saving its finish details will be retried.";
   running = false;
@@ -670,13 +720,10 @@ TestControllerPtr makeTestController(uint32_t minimumOn, uint32_t minimumOff,
   AdaptiveCooling::Config dose;
   predictive.min_on_s = dose.min_on_s = minimumOn;
   predictive.min_off_s = dose.min_off_s = minimumOff;
-  // This ESP toolchain implements nothrow new through throwing new; allocation
-  // failure would still abort when C++ exceptions are disabled. The constructor
-  // only initializes fixed storage, so check malloc before placement construction.
-  void *storage = std::malloc(sizeof(GlycolCooling::Controller));
-  if (!storage)
+  // Construct in the block reserved at start; never allocate once a test runs.
+  if (!controllerStorage)
     return {};
-  return TestControllerPtr(new (storage) GlycolCooling::Controller(algorithm, predictive, dose));
+  return TestControllerPtr(new (controllerStorage) GlycolCooling::Controller(algorithm, predictive, dose));
 }
 bool controllerPlan(JsonObject out, unsigned run) {
   // The preview uses the same constructor and effective relay settings as the
@@ -726,6 +773,7 @@ void startRun(const std::string &payload) {
   terminal.clear();
   testController.reset();
   controllerAllocationFailed = false;
+  finishedElapsed = 0;
   recordingFailed = false;
   lostRecord = false;
   recordCount = seq = 0;
@@ -823,9 +871,10 @@ void startRun(const std::string &payload) {
   finalObservation["record_valid_beer_samples"] = true;
   plan["diagnostic_max_drop_c"] = diagnosticMaximumDropC;
   auto controllers = plan["controllers"].to<JsonArray>();
-  const bool controllerPlanReady = controllerPlan(controllers.add<JsonObject>(), 1) &&
+  const bool controllerPlanReady = reserveTestMemory() && controllerPlan(controllers.add<JsonObject>(), 1) &&
                                    controllerPlan(controllers.add<JsonObject>(), 2);
   if (!controllerPlanReady) {
+    releaseTestMemory();
     manifest.clear();
     owned = false;
     uploadState = "idle";
@@ -833,6 +882,7 @@ void startRun(const std::string &payload) {
     return;
   }
   if (!program.allocateHistory()) {
+    releaseTestMemory();
     manifest.clear();
     owned = false;
     uploadState = "idle";
@@ -840,8 +890,13 @@ void startRun(const std::string &payload) {
     return;
   }
   journal = fs_open(journalPath, "wb");
+  // Every record is flushed and synced on its own, so stdio buffering only costs
+  // heap for the whole test.
+  if (journal)
+    setvbuf(journal, nullptr, _IONBF, 0);
   if (!journal) {
     program.releaseHistory();
+    releaseTestMemory();
     reason = "Unable to open the test recording file.";
     manifest.clear();
     uploadState = "idle";
@@ -862,6 +917,7 @@ void startRun(const std::string &payload) {
     closeJournal();
     removePreviousDataset();
     program.releaseHistory();
+    releaseTestMemory();
     manifest.clear();
     owned = false;
     uploadState = "idle";
@@ -872,6 +928,7 @@ void startRun(const std::string &payload) {
     closeJournal();
     removePreviousDataset();
     program.releaseHistory();
+    releaseTestMemory();
     manifest.clear();
     owned = false;
     uploadState = "idle";
@@ -888,6 +945,11 @@ void startRun(const std::string &payload) {
   std::fill_n(controllerCheckpointed, controllerRunCount, false);
   recordedRole = Role::Complete;
   program.lastSample = cached(beerAddress)->lastGood.read / 1e6;
+#ifdef CHILL_TEST_FAKE_WATER
+  fakeWater.start(nowUs() / 1e6, cached(beerAddress)->lastGood.raw);
+  lastRealReadUs = esp_timer_get_time();
+  nextFakeReadUs = nowUs() + WaterTestFakeClock::readingGapUs;
+#endif
   reason.clear();
   uploadState = "pending";
   uploadError.clear();
@@ -901,6 +963,9 @@ void startRun(const std::string &payload) {
 // Apply relay changes before any potentially blocking journal operation. The
 // captured edge time is preserved even when the subsequent flash write is slow.
 bool applyOutputs() {
+#ifdef CHILL_TEST_FAKE_WATER
+  fakeWater.advance(nowUs() / 1e6, physicalPump());
+#endif
   const bool changed = physicalPump() != program.pump;
   if (tempControl.cooler)
     tempControl.cooler->setActive(program.pump);
@@ -1337,27 +1402,47 @@ bool uncommittedEmptyStartup() {
   const bool closed = fclose(file) == 0;
   return empty && closed;
 }
+// Earlier firmware removed the manifest before the controller files, so a power
+// cut during cleanup left files that look like damaged metadata. With the journal
+// gone too, only an intact receipt and resume for the same test prove that the
+// recording was delivered and control was released before those files were left.
+bool interruptedCleanup() {
+  if (fs_exists(manifestPath) || fs_exists(journalPath))
+    return false;
+  JsonDocument receipt, resumed;
+  return loadDocument(receiptPath, receipt) && loadDocument(resumedPath, resumed) &&
+         receipt["test_id"].is<const char *>() && receipt["test_id"] == resumed["test_id"] &&
+         receipt["submitted"] == true && resumed["resumed"] == true;
+}
 void recoverDataset() {
   if (!fs_exists(manifestPath) && !fs_exists(journalPath) &&
       !fs_exists(controllerOnePath) && !fs_exists(controllerTwoPath) &&
       !fs_exists((std::string(controllerOnePath) + ".tmp").c_str()) &&
       !fs_exists((std::string(controllerTwoPath) + ".tmp").c_str()))
     return;
+  if (interruptedCleanup()) {
+    removePreviousDataset();
+    return;
+  }
   if (uncommittedEmptyStartup()) {
     startupHold = true;
     forceOff();
     uploadState = "not_submitted";
     reason = "The controller restarted before the test began. No measurements were recorded. "
-             "You can start a new test; outputs remain off.";
-    return; // Keep all files until the user explicitly starts another test.
+             "Resume normal control or start a new test; outputs remain off until then.";
+    return; // Keep all files until the user explicitly resumes or starts another test.
   }
-  auto blocked = [](const char *message) {
+  // Damaged files stay protected from a new test. A resume already saved for
+  // this manifest still stands, so a restart must not take control away again.
+  bool wasResumed = false;
+  auto blocked = [&wasResumed](const char *message) {
     recoveryBlocked = true;
-    owned = true;
+    owned = !wasResumed;
     forceOff();
     uploadState = "error";
     uploadError = message;
-    reason = "Saved recording needs recovery; outputs are held off.";
+    reason = wasResumed ? "Saved recording needs recovery; normal control remains resumed."
+                        : "Saved recording needs recovery; outputs are held off.";
   };
   if (!loadDocument(manifestPath, manifest) || !manifest["test_id"].is<const char *>() ||
       manifest["device_guid"] != guid || !manifest["acquisition"]["recording_boot_id"].is<const char *>()) {
@@ -1365,12 +1450,6 @@ void recoverDataset() {
     blocked("Saved test metadata is damaged. Its files have been retained for recovery.");
     return;
   }
-  const std::string boot = manifest["acquisition"]["recording_boot_id"].as<std::string>();
-  if (boot.size() != 36) {
-    blocked("Saved recording boot identifier is invalid; its files have been retained.");
-    return;
-  }
-  memcpy(recordingBoot, boot.c_str(), sizeof(recordingBoot));
   const char *mode = manifest["prior_control"]["mode"] | "o";
   savedControl.mode = mode[0];
   savedControl.beerSetting = manifest["prior_control"]["beer_setting_raw"] | 0;
@@ -1378,8 +1457,14 @@ void recoverDataset() {
   savedControl.heatEstimator = manifest["prior_control"]["heat_estimator_raw"] | 0;
   savedControl.coolEstimator = manifest["prior_control"]["cool_estimator_raw"] | 0;
   JsonDocument resumed, receipt;
-  const bool wasResumed =
+  wasResumed =
       loadDocument(resumedPath, resumed) && resumed["test_id"] == manifest["test_id"] && resumed["resumed"] == true;
+  const std::string boot = manifest["acquisition"]["recording_boot_id"].as<std::string>();
+  if (boot.size() != 36) {
+    blocked("Saved recording boot identifier is invalid; its files have been retained.");
+    return;
+  }
+  memcpy(recordingBoot, boot.c_str(), sizeof(recordingBoot));
   const bool submitted =
       loadDocument(receiptPath, receipt) && receipt["test_id"] == manifest["test_id"] && receipt["submitted"] == true;
   owned = !wasResumed;
@@ -1520,7 +1605,8 @@ void recoverDataset() {
     else
       controllerTerminalMetadata(terminal["controller"].to<JsonObject>(), true);
     const uint64_t began = manifest["acquisition"]["started_us"] | uint64_t(0);
-    terminal["elapsed_s"] = lastRecordUs >= began ? (lastRecordUs - began) / 1000000 : 0;
+    finishedElapsed = lastRecordUs >= began ? uint32_t((lastRecordUs - began) / 1000000) : 0;
+    terminal["elapsed_s"] = finishedElapsed;
     terminal["final_seq_by_boot"][recordingBoot] = int64_t(recordCount) - 1;
     if (damaged) {
       const uint32_t declaredCount = bytes > 0 ? (size_t(bytes) + sizeof(Record) - 1) / sizeof(Record) : recordCount;
@@ -1557,6 +1643,12 @@ void init() {
 void startBackgroundServices() { backgroundServicesReady = true; }
 bool active() { return running.load(); }
 bool controlOwned() { return owned.load() || startupHold.load(); }
+bool needsRadio() {
+  if (!initialized)
+    return false;
+  Guard lock;
+  return running || (uploaderTaskActive && controlOwned());
+}
 void onSample(uint64_t address, int16_t raw, bool validReading, uint64_t conversion, uint64_t read) {
   if (!initialized)
     return;
@@ -1570,10 +1662,11 @@ bool requestStart(JsonVariantConst body, std::string &error) {
     return false;
   }
   Guard lock;
-  if (recoveryBlocked || owned || running || uploaderBusy || uploaderTaskActive ||
+  if (recoveryBlocked || owned || running || queuedResume || uploaderBusy || uploaderTaskActive ||
       (!manifest.isNull() && uploadState != "submitted" && uploadState != "not_submitted")) {
-    error = owned || running ? "Finish or stop the current test and resume normal control before another test."
-                             : "Wait for the current test's submission to finish before another test.";
+    error = owned || running || queuedResume
+                ? "Finish or stop the current test and resume normal control before another test."
+                : "Wait for the current test's submission to finish before another test.";
     return false;
   }
   if (!body.is<JsonObjectConst>() || body["consent"] != true || body["water_confirmed"] != true) {
@@ -1676,6 +1769,17 @@ bool requestResume(JsonVariantConst, std::string &error) {
     return false;
   }
   Guard lock;
+  if (startupHold && !owned && !running) {
+    // Nothing was recorded and no pump command was issued. The empty journal is
+    // what restores this hold on every boot, and it is removed first: once it is
+    // gone a power cut cannot bring the hold back.
+    if (!removePreviousDataset() && fs_exists(journalPath)) {
+      error = "Unable to remove the interrupted test's empty files; outputs remain off.";
+      return false;
+    }
+    queuedResume = true;
+    return true;
+  }
   if (!owned || running || !queuedStart.empty()) {
     error = "Stop the active test before resuming normal control.";
     return false;
@@ -1698,6 +1802,9 @@ void tick() {
   if (!initialized)
     return;
   Guard lock;
+#ifdef CHILL_TEST_FAKE_WATER
+  fakeClock.pass(esp_timer_get_time(), running);
+#endif
   serviceProgram(false);
   Sample sample;
   // Snapshot the queue so concurrent acquisition cannot indefinitely extend a
@@ -1705,9 +1812,31 @@ void tick() {
   for (size_t pending = uxQueueMessagesWaiting(samples); pending; --pending) {
     if (xQueueReceive(samples, &sample, 0) != pdPASS)
       break;
+#ifdef CHILL_TEST_FAKE_WATER
+    if (running && sample.valid && sample.address == beerAddress) {
+      lastRealReadUs = sample.read;
+      if (WaterTestFakeClock::speed > 1)
+        continue; // made up below, at the pace of the faster clock
+      fakeWater.advance(nowUs() / 1e6, physicalPump());
+      sample.raw = fakeWater.raw();
+    }
+    sample.read = fakeClock.at(sample.read);
+    sample.conversion = fakeClock.at(sample.conversion);
+#endif
     processSample(sample);
     serviceProgram(false);
   }
+#ifdef CHILL_TEST_FAKE_WATER
+  if (WaterTestFakeClock::speed > 1 && running &&
+      esp_timer_get_time() - lastRealReadUs <= OneWireSensorPolicy::connectedTimeoutUs) {
+    const uint64_t until = nowUs();
+    for (; running && nextFakeReadUs <= until; nextFakeReadUs += WaterTestFakeClock::readingGapUs) {
+      fakeWater.advance(nextFakeReadUs / 1e6, physicalPump());
+      processSample({beerAddress, nextFakeReadUs - 750000, nextFakeReadUs, fakeWater.raw(), true});
+      serviceProgram(false);
+    }
+  }
+#endif
   if (!queuedStart.empty()) {
     std::string payload;
     payload.swap(queuedStart);
@@ -1728,8 +1857,13 @@ void tick() {
     forceOff();
   if (queuedResume) {
     queuedResume = false;
+    if (startupHold) {
+      savedControl = tempControl.cs; // The hold never replaced the loaded settings.
+      uploadState = "idle";
+    }
     tempControl.resumeAfterWaterTest(savedControl);
     owned = false;
+    startupHold = false;
     if (uploadState == "submitted")
       removePreviousDataset();
     reason = "Normal control resumed.";
@@ -1778,7 +1912,7 @@ void status(JsonDocument &doc) {
     }
   }
   doc["completed_pulses"] = program.completedPulses;
-  doc["elapsed_s"] = running ? uint32_t(nowUs() / 1e6 - program.started) : (terminal["elapsed_s"] | 0U);
+  doc["elapsed_s"] = running ? uint32_t(nowUs() / 1e6 - program.started) : (terminal["elapsed_s"] | finishedElapsed);
   doc["max_duration_s"] = maximumSeconds;
   doc["pump_on"] = physicalPump();
   doc["heater_on"] = physicalHeat();
@@ -1813,8 +1947,8 @@ void status(JsonDocument &doc) {
   doc["can_start"] = !recoveryBlocked && !owned && !running && !uploaderBusy && !uploaderTaskActive &&
                      (manifest.isNull() || uploadState == "submitted" || uploadState == "not_submitted") &&
                      check.empty();
-  doc["can_resume"] = owned && !running && queuedStart.empty() &&
-                      manifest["prior_control"]["mode"].is<const char *>();
+  doc["can_resume"] = !running && queuedStart.empty() &&
+                      (startupHold || (owned && manifest["prior_control"]["mode"].is<const char *>()));
   auto p = doc["preflight"].to<JsonObject>();
   p["ready"] = check.empty();
   p["reason"] = check;

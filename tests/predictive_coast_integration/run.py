@@ -51,6 +51,7 @@ with tempfile.TemporaryDirectory(prefix='brewpi-integration-') as temp:
         header.index('enum GlycolState'):header.index('#define TC_STATE_MASK')])
     constants = (ROOT / 'src/EepromStructs.cpp').read_text()
     control = (ROOT / 'src/TempControl.cpp').read_text()
+    commands = (ROOT / 'src/CommandProcessor.cpp').read_text()
     definitions = ('#include "TempControl.h"\n#include "Ticks.h"\n#include "PiLink.h"\n'
                    '#include "GlycolMode.h"\n#include "GlycolLog.h"\n#include "ChamberMode.h"\n'
                    '#include <cmath>\nnamespace WaterTest { bool owned = false; bool controlOwned() { return owned; } }\n')
@@ -65,6 +66,11 @@ with tempfile.TemporaryDirectory(prefix='brewpi-integration-') as temp:
                       'void TempControl::reset()', 'void TempControl::resetGlycolControl()',
                       'void TempControl::updateState()', 'void TempControl::updateOutputs()',
                       'void TempControl::storeSettings()', 'void TempControl::initFilters()',
+                      'void TempControl::loadSettings()', 'void TempControl::loadConstants()',
+                      'void TempControl::storeConstants()',
+                      'void TempControl::loadDefaultSettings()', 'void TempControl::loadDefaultConstants()',
+                      'void TempControl::resetSettingsToDefaults()',
+                      'void TempControl::resetConstantsToDefaults()',
                       'void TempControl::loadGlycolParams()',
                       'void TempControl::resumeAfterWaterTest(const ControlSettings& saved)',
                       'void TempControl::setMode(char newMode, bool force)',
@@ -72,6 +78,9 @@ with tempfile.TemporaryDirectory(prefix='brewpi-integration-') as temp:
                       'void TempControl::getControlVariablesDoc(JsonDocument& doc)',
                       'void TempControl::getControlConstantsDoc(JsonDocument& doc)']:
         definitions += body(control, signature)
+    for signature in ['void CommandProcessor::setDefaultConstants()',
+                      'void CommandProcessor::setDefaultSettings()']:
+        definitions += body(commands, signature)
     (build / 'Defaults.cpp').write_text(definitions)
     shutil.copyfile(HERE / 'integration.cpp', build / 'integration.cpp')
     compiler = os.environ.get('CXX', 'c++')

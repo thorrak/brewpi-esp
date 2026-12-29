@@ -143,6 +143,7 @@
                       </td>
                       <td class="whitespace-nowrap px-3 py-4 text-sm text-gray-500">
                         {{ $t("sitewide.brewpi_device_functions." + deviceFunctionLabel(sensor.device_function, ExtendedSettingsStore.glycol)) }}
+                        <div class="text-yellow-700" v-if="sensor.missing">{{ $t("sensors.not_detected") }}</div>
                       </td>
                       <td class="relative whitespace-nowrap py-4 pl-3 pr-6 text-right text-sm font-medium">
                         <AssignSensorModal :sensor="sensor" v-on:device-updated="delayedRefreshDevices" />

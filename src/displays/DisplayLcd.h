@@ -30,28 +30,13 @@
  * @{
  */
 
-#if BREWPI_EMULATE || !BREWPI_LCD
-#include "NullLcdDriver.h"
-	typedef NullLcdDriver LcdDriver;
-#elif defined(BREWPI_OLED)
-#include "OLEDFourBit.h"
-	typedef OLEDFourBit LcdDriver;
-#elif defined(BREWPI_IIC)
 #include "IicLcd.h"
 	typedef IIClcd      LcdDriver;
-#elif defined(BREWPI_SHIFT_LCD)
-#include "SpiLcd.h"
-	typedef SpiLcd      LcdDriver;
-#else
-#error "Wrong LCD type! Select one in Config.h."
-#endif
-
 
 /**
  * \brief LCD Display Content
  *
- * This class handles the content of the LCD.  It dispatches to the various
- * hardware driver implementations to actually display the content
+ * This class handles the content of the LCD. The hardware driver displays it.
  */
 class LcdDisplay DISPLAY_SUPERCLASS
 {
@@ -78,9 +63,6 @@ class LcdDisplay DISPLAY_SUPERCLASS
 
 	// print mode on the right location on the first line, after Mode:
 	DISPLAY_METHOD void printMode();
-
-	DISPLAY_METHOD void setDisplayFlags(uint8_t newFlags);
-	DISPLAY_METHOD uint8_t getDisplayFlags() { return flags; };
 
 	// print beer temperature at the right place on the display
 	DISPLAY_METHOD void printBeerTemp();

@@ -23,6 +23,11 @@ struct httpServer {
     static esp_err_t not_found_handler(httpd_req_t*, httpd_err_code_t);
 };
 inline std::string root;
+inline bool memoryLow = false;
+inline bool memoryIsLow() { return memoryLow; }
+namespace HttpJsonResponse {
+inline esp_err_t sendNoMemory(httpd_req_t* req) { req->body = "no memory"; return ESP_OK; }
+}
 inline unsigned filesystemCalls = 0;
 inline bool fs_exists(const char* path) {
     ++filesystemCalls;

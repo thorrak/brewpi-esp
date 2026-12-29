@@ -48,9 +48,6 @@ public:
     // print mode on the right location on the first line, after Mode:
     void printMode();
 
-    void setDisplayFlags(uint8_t newFlags);
-    uint8_t getDisplayFlags() { return flags; };
-
     // print beer temperature at the right place on the display
     void printBeerTemp();
 

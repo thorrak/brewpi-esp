@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run host regressions without hardware or external services.
 
-Build one firmware target first to install ArduinoJson. The full portal contract
+Build one firmware target first to install ArduinoJson and ESP-IDF (for its mbedTLS sources). The full portal contract
 and saved Chillsim trace replay remain separate cross-repository checks.
 """
 import os
@@ -41,9 +41,10 @@ def main():
                 "-Werror", "-pedantic", "-fno-fast-math", "-ffp-contract=off", "-Isrc",
                 "-I" + str(json_headers), *sources, "-o", binary)
             run(binary)
-    for name in ["cooling_selector_settings", "glycol_tuning", "predictive_coast_integration",
+    for name in ["cooling_selector_settings", "settings_persistence", "setting_input", "device_updates", "glycol_tuning", "predictive_coast_integration", "tplink_scanner",
                  "water_test_backend", "water_test_storage", "water_test_transport", "water_test_upload_arena", "controller_memory", "static_file_serving",
-                 "crash_dump", "http_json_response", "tcp_backend", "startup_health", "tplink_klap"]:
+                 "crash_dump", "http_json_response", "tcp_backend", "startup_health", "bluetooth_watchdog", "iic_lcd", "rest_client",
+                 "device_manager", "tilt_gravity", "tplink_klap"]:
         print(f"Running {name}", flush=True)
         run(sys.executable, ROOT / "tests" / name / "run.py")
     run(sys.executable, ROOT / "tests/http_connections/test_check.py")

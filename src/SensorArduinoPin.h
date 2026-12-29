@@ -12,25 +12,7 @@
 #include "Pins.h"
 #include <driver/gpio.h>
 
-/* A SwitchSensor whose state is provided by a hardware pin.
-  By using a template, the compiler can inline and optimize the call to digitalRead to a single instruction.
-*/
-template<uint8_t pin, bool invert, bool internalPullup>
-class DigitalConstantPinSensor : public SwitchSensor
-{
-	public:
-	DigitalConstantPinSensor() {
-		gpio_set_direction((gpio_num_t)pin, GPIO_MODE_INPUT);
-		if (internalPullup) {
-			gpio_set_pull_mode((gpio_num_t)pin, GPIO_PULLUP_ONLY);
-		}
-	}
-
-	virtual bool sense() {
-		return gpio_get_level((gpio_num_t)pin) ^ invert;
-	}
-};
-
+/* A SwitchSensor whose state is provided by a hardware pin. */
 class DigitalPinSensor : public SwitchSensor
 {
 private:

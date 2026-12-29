@@ -1,17 +1,31 @@
 #pragma once
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <unistd.h>
 #include "EepromStructs.h"
 #include "JsonKeys.h"
 #include "MinTimesTypes.h"
 
-extern std::string filesystem_root;
+#define FS_PREFIX "."
 extern unsigned settings_writes;
 extern unsigned min_times_writes;
 FILE *fs_open(const char *filename, const char *mode);
+bool fs_remove(const char *filename);
+// Saves are counted when the finished file replaces the old one.
+int replace_file(const char *from, const char *to);
+#define rename replace_file
+
+// These checks are single-threaded; settings_persistence covers concurrent saves.
+struct StaticSemaphore_t {};
+using SemaphoreHandle_t = StaticSemaphore_t *;
+#define portMAX_DELAY 0xffffffffu
+inline SemaphoreHandle_t xSemaphoreCreateMutexStatic(StaticSemaphore_t *storage) { return storage; }
+inline int xSemaphoreTake(SemaphoreHandle_t, unsigned) { return 1; }
+inline int xSemaphoreGive(SemaphoreHandle_t) { return 1; }
 
 inline size_t test_strlcpy(char *dest, const char *src, size_t size) {
     const size_t length = std::strlen(src);
@@ -35,12 +49,19 @@ extern MinTimes minTimes;
 
 struct Display {
     unsigned calls = 0;
-    void init() { ++calls; }
+    void (*while_starting)() = nullptr;
+    void init() { ++calls; if (while_starting) while_starting(); }
     void printStationaryText() { ++calls; }
     void printState() { ++calls; }
     void printAll() { ++calls; }
 };
 extern Display display;
+
+struct httpServer {
+    std::atomic<bool> lcd_reinit_rqd{false};
+    void processQueuedDisplayReinit();
+};
+extern httpServer http_server;
 
 struct PiLink {
     std::string incoming;

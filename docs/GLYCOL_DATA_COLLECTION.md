@@ -265,14 +265,23 @@ that the shutdown time was unobserved; it never invents an OFF transition in the
 previous boot's clock. Pending uploads retry the same manifest, batches, and
 finish, including records the server may already have accepted. Local records
 are removed only after a durable server receipt. Saved metadata remains until
-normal control has been explicitly resumed. A new test cannot overwrite pending
+normal control has been explicitly resumed. If power fails while a submitted and
+resumed test's files are being removed, the next start releases normal control,
+finishes the removal and allows a new test. A new test cannot overwrite pending
 data. Damaged metadata or a changed completed recording blocks replacement and
 holds outputs OFF, with a visible error; its files remain available for recovery.
+If the manifest is intact, resume is still available, and a resume saved for that
+test keeps normal control released on later restarts. An unreadable manifest
+cannot be matched to a resume, so outputs stay OFF.
 
 If startup was interrupted before a manifest was committed and the journal is
-provably empty, no measurements or test pump commands occurred. The setup form
-allows an explicit new test while outputs stay held OFF. Startup files are kept
-until that request; a failed or cancelled retry keeps the hold. Any nonempty or
+provably empty, no measurements or test pump commands occurred. Outputs stay held
+OFF across restarts until **Resume saved temperature control** or an explicit new
+test is selected. Resume needs no probe reading or water: it discards the empty
+startup files and returns to the controller's saved mode and setpoints. If power
+fails while they are being discarded, the next start either still offers resume or
+runs normal control. Startup files are kept until one of those requests; a failed
+or cancelled retry keeps the hold, and resume remains available. Any nonempty or
 unreadable journal, existing manifest, or evidence of finalization continues to
 require recovery. Do not erase the filesystem to resolve a startup failure.
 
@@ -370,7 +379,8 @@ inputs. It does not establish installed glycol mass flow.
 - `POST /api/water-test/start/`: consent and the normalized survey; accepted work
   is processed by the local sequencing loop.
 - `POST /api/water-test/stop/`: request an ordinary stop.
-- `POST /api/water-test/resume/`: restore saved normal control.
+- `POST /api/water-test/resume/`: restore saved normal control, also after an
+  interrupted startup (`startup_interrupted`).
 
 An accepted command returns HTTP 202. Rejected commands include a readable JSON
 error. Poll status for the resulting state; an HTTP timeout does not mean a start

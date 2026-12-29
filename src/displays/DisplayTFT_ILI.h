@@ -125,9 +125,6 @@ public:
     void printMode();
     void printIPAddressInfo();
 
-    void setDisplayFlags(uint8_t newFlags);
-    uint8_t getDisplayFlags() { return flags; };
-
     // print beer temperature at the right place on the display
     void printBeerTemp();
 

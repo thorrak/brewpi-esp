@@ -12,3 +12,5 @@ inline BaseType_t xTaskCreate(void (*entry)(void *), const char *, uint32_t, voi
 }
 
 inline void vTaskDelete(TaskHandle_t) {}
+
+void vTaskDelay(TickType_t ticks);  // Defined by the tests that need it

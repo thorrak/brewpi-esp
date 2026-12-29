@@ -56,30 +56,6 @@
 //
 //////////////////////////////////////////////////////////////////////////
 
-/**
- * \def BREWPI_SIMULATE
- * \brief Enable the simulator.
- * \ingroup simulator
- *
- * Real sensors/actuators are replaced with simulated versions. In particular, the values reported by
- * temp sensors are based on a model of the fridge/beer.
- */
-//#ifndef BREWPI_SIMULATE
-//#define BREWPI_SIMULATE 0
-//#endif
-
-
-//////////////////////////////////////////////////////////////////////////
-//
-// This flag virtualizes as much of the hardware as possible, so the code can be run in the AvrStudio simulator, which
-// only emulates the microcontroller, not any attached peripherals.
-//
-// #ifndef BREWPI_EMULATE
-// #define BREWPI_EMULATE 0
-// #endif
-//
-//////////////////////////////////////////////////////////////////////////
-
 //////////////////////////////////////////////////////////////////////////
 //
 // Flag to control use of cascaded filter
@@ -113,23 +89,12 @@
 
 //////////////////////////////////////////////////////////////////////////
 //
-// Enable the LCD menu.
-//
-// #ifndef BREWPI_MENU
-// #define BREWPI_MENU 1
-// #endif
-//
-//////////////////////////////////////////////////////////////////////////
-
-//////////////////////////////////////////////////////////////////////////
-//
-// Enable the LCD display. Without this, a NullDisplay is used
+// Enable the LCD display.
 //
 //#ifndef BREWPI_LCD
 //#define BREWPI_LCD 1
 //#define BREWPI_IIC 1
 //#define BREWPI_TFT 1  // This DISABLES the LCD support and enables TFT support
-//#define BREWPI_SHIFT_LCD 1
 //#define BACKLIGHT_AUTO_OFF_PERIOD 0 // Disable backlight auto off
 //#endif
 
@@ -152,40 +117,14 @@
 #define TFT_RST 33 //for D32 Pro
 #define TS_CS  12 //for D32 Pro
 #define TFT_BACKLIGHT 32
-#define BREWPI_MENU 0
 
 #elif defined(BREWPI_TFT_ESPI)
 // Pin definitions are set in platformio.ini
-#define BREWPI_MENU 0
 #else
 #error "Unknown TFT display type"
 #endif
 
 #endif // BREWPI_TFT
-//
-//////////////////////////////////////////////////////////////////////////
-
-//////////////////////////////////////////////////////////////////////////
-//
-#ifndef BREWPI_BUZZER
-#define BREWPI_BUZZER 0
-#endif
-//
-//////////////////////////////////////////////////////////////////////////
-
-//////////////////////////////////////////////////////////////////////////
-//
-// #ifndef BREWPI_ROTARY_ENCODER
-#define BREWPI_ROTARY_ENCODER 0
-// #endif
-//
-//////////////////////////////////////////////////////////////////////////
-
-//////////////////////////////////////////////////////////////////////////
-//
-// #ifndef BREWPI_EEPROM_HELPER_COMMANDS
-// #define BREWPI_EEPROM_HELPER_COMMANDS BREWPI_DEBUG || BREWPI_SIMULATE
-// #endif
 //
 //////////////////////////////////////////////////////////////////////////
 
@@ -239,14 +178,6 @@
 #define IIC_SDA 21
 #define IIC_SCL 22
 
-
-// Pay attention when changing the pins for the rotary encoder.
-// They should be connected to external interrupt INT0, INT1 and INT3
-//#define rotaryAPin 19 // INT1?
-//#define rotaryBPin 18 // INT3?
-//#define rotarySwitchPin 23 // INT2?
-
-
 #elif defined(ESP32S2)
 
 #define CONTROLLER_TYPE "ESP32-S2"  // Used in the announce strings
@@ -258,12 +189,6 @@
 #define doorPin    11
 #define IIC_SDA 33
 #define IIC_SCL 35
-
-// Pay attention when changing the pins for the rotary encoder.
-// They should be connected to external interrupt INT0, INT1 and INT3
-//#define rotaryAPin 19 // INT1?
-//#define rotaryBPin 18 // INT3?
-//#define rotarySwitchPin 23 // INT2?
 
 #elif defined(ESP32C3)
 

@@ -181,7 +181,7 @@ public:
     const int fd = _fd;
     if (fd < 0) return 0;
     int count = 0;
-    if (ioctl(fd, FIONREAD, &count) < 0) {
+    if (ioctl(fd, FIONREAD, &count) < 0 && errno != ENOSYS) {
       if (!transientError(errno)) closeIfCurrent(fd);
       return 0;
     }

@@ -119,6 +119,8 @@
       "change_mode_header": "Cambiar Modo de Control",
       "beer_profile_switch_warning": "El controlador está actualmente en modo de perfil de cerveza, lo que indica que se está gestionando desde otro lugar. Los cambios de modo aquí pueden interrumpir el perfil de cerveza o pueden sobrescribirse y volver al modo de perfil de cerveza en la próxima sincronización.",
       "set_point_header": "Consigna",
+      "set_point_invalid": "Introduzca la consigna como un número con punto decimal, por ejemplo 20.5.",
+      "set_point_out_of_range": "Introduzca una consigna de {min} a {max} °{unit}.",
       "set_mode": "Establecer Modo",
       "update_failed": "Actualización Fallida",
       "update_failed_msg": "No se pudo conectar al controlador o la actualización fue rechazada. Por favor, verifique la información proporcionada y vuelva a intentar actualizar.",
@@ -163,7 +165,8 @@
     "refresh_devices_long": "Actualizar Dispositivos",
     "refresh_devices_short": "Actualizar",
     "pin_device_number": "Pin {pin_number}",
-    "inkbird_external_probe": "Sonda Externa"
+    "inkbird_external_probe": "Sonda Externa",
+    "not_detected": "No detectado"
   },
   "upstream_settings": {
     "fermentrack_settings": "Configuración de Fermentrack",
@@ -204,6 +207,8 @@
   "extended_settings": {
     "controller_settings": "Configuración del controlador",
     "controller_settings_msg": "Configuraciones a nivel del controlador que afectan el funcionamiento",
+    "load_failed": "No se pudieron cargar algunas configuraciones del controlador, por lo que todavía no se pueden cambiar. Compruebe la conexión e inténtelo de nuevo.",
+    "retry_load": "Intentar de nuevo",
     "rotate_tft": "Rotar TFT",
     "rotate_tft_desc": "(Rota una pantalla TFT si actualmente está al revés)",
     "reset_screen_on_pin": "Restablecer pantalla al cambiar el pin",

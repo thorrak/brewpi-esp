@@ -44,6 +44,7 @@ constexpr auto value = "v";
 constexpr auto write = "w";
 
 constexpr auto type = "t";
+constexpr auto missing = "m";  // Only on installed devices that have not been found since startup
 }; // namespace DeviceDefinitionKeys
 
 
