@@ -76,7 +76,7 @@ Role recordedRole = Role::Complete;
 // is healthy. Field tests failed 1.5 and 4 hours in, once BLE scanning and web
 // traffic had fragmented the heap: neither the ~6 KiB controller nor the 1 KiB
 // JSON pool pages of a controller checkpoint could be allocated any more.
-// The finish document needs no reserve: finishRun releases the 16 KiB history
+// The finish document needs no reserve: finishRun releases the 8 KiB history
 // before building it.
 // The controller lives in controllerStorage; the deleter only ends its lifetime.
 struct TestControllerDeleter {
@@ -571,7 +571,7 @@ void finishRun() {
     program.outcome = End::Failed;
     program.reason = Reason::StorageFailure;
   }
-  // The program has ended, so its history is dead weight. Release that 16 KiB
+  // The program has ended, so its history is dead weight. Release that 8 KiB
   // block first: the finish document's pool pages can then always be placed.
   program.releaseHistory();
   terminal.clear();
