@@ -31,6 +31,15 @@ int main(int argc, char** argv) {
     assert(asset.body == "compressed asset");
     assert(asset.type == "application/javascript");
     assert(asset.headers["Content-Encoding"] == "gzip");
+    // With little memory left, no file is opened for a page.
+    memoryLow = true;
+    for (auto handler : {+[](httpd_req_t* r) { return httpServer::static_file_handler(r); },
+                         +[](httpd_req_t* r) { return httpServer::not_found_handler(r, 404); }}) {
+        httpd_req_t refused{"/index.html", {}, {}, {}};
+        filesystemCalls = 0;
+        assert(handler(&refused) == ESP_OK && refused.body == "no memory" && filesystemCalls == 0);
+    }
+    memoryLow = false;
     httpd_req_t missing{"/missing.js", {}, {}, {}};
     assert(httpServer::not_found_handler(&missing, 404) == ESP_OK);
     assert(missing.body == "Not Found");

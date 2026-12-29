@@ -9,6 +9,14 @@ CONFIG_ESP_HTTPS_SERVER_ENABLE=n
 # telnet, TP-Link UDP, uploads, upstream requests and provisioning as well.
 CONFIG_LWIP_MAX_SOCKETS=16
 
+# Each of these holds 1.6 KB for good. The default is 10; 6 matches the block ack
+# window, and the 6.4 KB is needed while a Chill Test runs.
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=6
+# Every packet waiting to be read takes 1.7 KB from the heap, however small it is.
+# At the default of 32, bursts of up to 18 left a Chill Test with no memory and the
+# board restarted. At 8 the web server stalled during uploads.
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=12
+
 # Needed for now to hit iram targets, but should be re-evaluated in the future
 # CONFIG_ESP_WIFI_IRAM_OPT is not set
 # CONFIG_ESP_WIFI_EXTRA_IRAM_OPT is not set

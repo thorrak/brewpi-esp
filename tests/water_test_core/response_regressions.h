@@ -15,6 +15,9 @@ template <typename Temperature> void feedUntil(Program &p, double until, Tempera
   }
 }
 
+// The probe reports whole 1/16 C steps, and the history stores exactly those.
+inline double probe(double c) { return std::round(c * 16) / 16; }
+
 inline Program firstObservation(double initialC = 20) {
   Program p;
   assert(p.start(0, initialC, 2, 2));
@@ -56,7 +59,8 @@ inline void realResponseCanRecoverDuringSteadyWarming() {
   assert(p.start(0, 20, 2, 2));
   feedUntil(p, minimumBaselineSeconds + 12, [](double t) { return 20 + .001 * t; });
   assert(p.phase == Phase::Observe && p.pulse == 1);
-  assert(std::abs(p.baselineDrift - .001) < .000001);
+  // The history keeps the probe's 1/16 C steps, so this drift is a few steps.
+  assert(std::abs(p.baselineDrift - .001) < p.baselineDriftUncertainty);
   const double off = p.switched;
   for (double t = p.lastSample + 1; t < off + 1200 && p.pulse == 1; ++t) {
     p.sample(t, 19.75 + .001 * t, true, t);
@@ -147,14 +151,17 @@ inline void smallResponseEscalatesAfterRecovery() {
   assert(largestResponse > .18 && largestResponse <= .1875 + 1e-9);
   assert(p.pulse == 2 && p.pump && p.deadline - p.pulseStarted == 30);
   assert(!p.usefulResponse && !p.contrastStarted);
-  assert(std::abs(p.baselineDrift - .00002) < .000005);
+  // Refreshed from the earlier .000263535. A drift this slow stays within one probe step.
+  assert(std::abs(p.baselineDrift - .00002) < .00005);
 }
 
 inline void continuingTailDoesNotSettle() {
   Program p = firstObservation();
   p.baselineDrift = .000263535;
   const double off = p.switched;
-  feedUntil(p, off + 3600, [=](double t) { return 19.75 - .00004 * (t - off); });
+  // 1.4 C an hour, as the probe shows it. Below about .7 C an hour the steps are
+  // too far apart for these windows, and the water counts as settled.
+  feedUntil(p, off + 3600, [=](double t) { return probe(19.75 - .0004 * (t - off)); });
   assert(p.active() && p.phase == Phase::Observe && p.pulse == 1 && !p.pump);
   assert(!p.responseSettled && p.peakResponse >= .25);
   assert(p.baselineDrift == .000263535);
@@ -198,7 +205,7 @@ inline void unresolvedObservationEndsWithoutAnotherPulse() {
   Program p = firstObservation();
   const double off = p.switched;
   const double deadline = p.deadline;
-  feedUntil(p, off + 1000, [=](double t) { return 19.75 - .00001 * (t - off); });
+  feedUntil(p, off + 1000, [=](double t) { return probe(19.75 - .0004 * (t - off)); });
   assert(p.pulse == 1 && !p.responseSettled);
   p.sample(deadline, 19.5, true, deadline);
   p.tick(deadline);

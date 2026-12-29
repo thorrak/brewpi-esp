@@ -55,12 +55,12 @@ static void historyLifetime() {
   assert(p.outcome == End::None && p.minimumOn == 3 && p.minimumOff == 4);
   // The ring retains the most recent readings and the same linear statistics.
   for (unsigned i = 1; i < historyCapacity + 5; ++i)
-    p.remember(200 + 2 * i, 19 + .25 * i);
+    p.remember(200 + 2 * i, -60 + .0625 * i);
   stats = p.stats(200, 200 + 2 * (historyCapacity + 4));
   assert(p.count == historyCapacity && p.head == 5 && stats.n == historyCapacity);
   assert(stats.span == 2 * (historyCapacity - 1));
-  assert(stats.mean == 19 + .25 * (5 + historyCapacity + 4) / 2);
-  assert(stats.slope == .125 && stats.noise == 0);
+  assert(stats.mean == -60 + .0625 * (5 + historyCapacity + 4) / 2);
+  assert(stats.slope == .03125 && stats.noise == 0);
   p.completedPulses = 3;
   p.totalPump = 42;
   p.observedDelay = 12;
@@ -126,13 +126,66 @@ static void adaptive() {
   assert(p.submissionEligible() && !p.responseSettled && p.completedPulses == 6);
   assert(p.totalPump == 3010 && p.lastSample < 6000);
   // Stable drift is a usable baseline, even when it isn't flat.
-  p.start(0, 20, 2, 2);
-  for (unsigned t = 1; t <= minimumBaselineSeconds + 1; t++) {
-    p.sample(t, 20 + t * .001, true, t);
-    p.tick(t);
+  // One probe step every reading is measured exactly; a slow drift, which the
+  // probe shows as a few steps, is measured within the uncertainty it reports.
+  for (const double drift : {.03125, .001}) {
+    p.start(0, 20, 2, 2);
+    for (unsigned t = 1; t <= minimumBaselineSeconds + 1; t++) {
+      p.sample(t, std::round((20 + t * drift) * 16) / 16, true, t);
+      p.tick(t);
+    }
+    assert(p.pump && std::abs(p.baselineDrift - drift) < (drift == .001 ? p.baselineDriftUncertainty : 1e-8));
+    assert(p.started == 0 && p.pulseStarted == minimumBaselineSeconds + 1);
   }
-  assert(p.pump && std::abs(p.baselineDrift - .001) < 1e-8);
-  assert(p.started == 0 && p.pulseStarted == minimumBaselineSeconds + 1);
+}
+// The history is packed. A reading must come back with the probe's exact
+// temperature and its time to within half a tick, also 12 hours into a test.
+static void historyPrecision() {
+  constexpr double start = 74.649993, halfTick = .5 / 32768 + 1e-9;
+  Program p;
+  assert(p.start(start, 20, 2, 2));
+  double read = start;
+  for (unsigned i = 1; read < start + maximumSeconds; ++i) {
+    const double gap = 1.9 + (i * 7919 % 28000) / 1000. + (i % 997) * 1e-6;
+    const double c = (int(i * 31 % 1600) - 400) / 16.;
+    read += gap;
+    p.remember(read, c);
+    const auto &reading = p.history->readings[(p.head + historyCapacity - 1) % historyCapacity];
+    assert(reading.c / 16. == c);
+    assert(std::abs(p.newest / 32768. - (read - start)) <= halfTick);
+    assert(std::abs(reading.gap / 32768. - gap) <= 2 * halfTick);
+  }
+  assert(p.count == historyCapacity);
+
+  // Every reading's time is rebuilt from the gaps; the error must not add up.
+  assert(p.start(start, 20, 2, 2));
+  for (unsigned i = 1; i < 1900; ++i) p.remember(start + i * 2.000007, 20);
+  const auto whole = p.stats(start - 1, start + 4000);
+  assert(whole.n == 1900 && whole.mean == 20 && whole.noise == 0);
+  assert(std::abs(whole.span - 1899 * 2.000007) <= 2 * halfTick);
+
+  // Readings closer together than the probe's cadence are still skipped.
+  assert(p.start(start, 20, 2, 2));
+  p.remember(start + 1.89, 21);
+  assert(p.count == 1);
+  p.remember(start + 1.91, 21);
+  assert(p.count == 2);
+
+  // A gap that cannot be stored drops the older readings instead of moving them.
+  p.remember(start + 1.91 + 31.9, 22);
+  assert(p.count == 3);
+  p.remember(start + 1.91 + 31.9 + 32.1, 23);
+  assert(p.count == 1);
+
+  // Temperatures outside the stored range stay at its ends.
+  assert(p.start(start, 500, 2, 2));
+  p.remember(start + 2, 500);
+  p.remember(start + 4, 500);
+  assert(p.stats(start - 1, start + 5).mean == 127.9375);
+  assert(p.start(start, -500, 2, 2));
+  p.remember(start + 2, -500);
+  p.remember(start + 4, -500);
+  assert(p.stats(start - 1, start + 5).mean == -128);
 }
 static void boundaries() {
   Program p = pilot();
@@ -325,6 +378,7 @@ static void fastLoopStatisticalCadence() {
 }
 int main() {
   historyLifetime();
+  historyPrecision();
   adaptive();
   boundaries();
   controllerTargetHeadroom();

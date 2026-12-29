@@ -32,6 +32,7 @@ constexpr unsigned controllerObservationGoal = 3;
 constexpr double controllerTargetDropC = 5.0 / 9.0; // A temperature difference of 1 degree F.
 constexpr double controllerHeadroomMarginC = .25;
 constexpr unsigned historyCapacity = 2048;
+constexpr double historyTicksPerSecond = 32768, historyStepsPerC = 16;
 constexpr double coolingTailRateTolerance = .000005;
 constexpr double freshnessSeconds = OneWireSensorPolicy::connectedTimeoutUs / 1e6;
 constexpr double diagnosticMaximumDropC = 3;
@@ -135,9 +136,14 @@ struct Program {
   bool usefulResponse = false, nextPulsePending = false;
   bool controllerTransitionReady = false, controllerRunDurationComplete = false;
   bool controllerFinalOffConfirmed = false, controllerFinalObservationCompleted = false;
+  // Kept small because a test holds an hour of these. The probe reads in 1/16 C,
+  // so the temperature is exact. The time needs this precision: rounding it to a
+  // millisecond moved one decision or more in 4% of simulated tests.
   struct Reading {
-    float elapsed = 0, c = 0;
+    uint32_t gap : 20; // since the reading before it, in 1/historyTicksPerSecond s
+    int32_t c : 12;    // in 1/historyStepsPerC C, from -128 C up to 128 C
   };
+  static_assert(sizeof(Reading) == 4, "The history is sized for four-byte readings");
   struct History {
     Reading readings[historyCapacity]{};
   };
@@ -151,6 +157,7 @@ struct Program {
   };
   std::unique_ptr<History, HistoryDeleter> history;
   unsigned head = 0, count = 0;
+  uint32_t newest = 0; // when the latest reading was taken, in ticks since the start
   bool hasHistory() const { return bool(history); }
   bool allocateHistory() {
     if (history)
@@ -175,18 +182,22 @@ struct Program {
     if (!history)
       return r;
     double sx = 0, sy = 0, sxx = 0, sxy = 0, syy = 0, first = end, last = begin;
-    for (unsigned i = 0; i < count; ++i) {
-      const auto &v = history->readings[i];
-      const double time = started + v.elapsed;
-      if (time < begin || time > end)
+    uint32_t ticks = newest;
+    for (unsigned i = 1; i <= count; ++i) {
+      const auto &v = history->readings[(head + historyCapacity - i) % historyCapacity];
+      const double time = started + ticks / historyTicksPerSecond;
+      ticks -= v.gap;
+      if (time < begin)
+        break;
+      if (time > end)
         continue;
-      const double x = time - begin;
+      const double x = time - begin, c = v.c / historyStepsPerC;
       ++r.n;
       sx += x;
-      sy += v.c;
+      sy += c;
       sxx += x * x;
-      sxy += x * v.c;
-      syy += v.c * v.c;
+      sxy += x * c;
+      syy += c * c;
       first = std::min(first, time);
       last = std::max(last, time);
     }
@@ -206,12 +217,19 @@ struct Program {
   void remember(double read, double c) {
     if (!history)
       return;
-    auto &readings = history->readings;
     // Bound memory by the acquisition cadence, even if a host calls sample at 1 Hz.
     const double elapsed = read - started;
-    if (count && elapsed - readings[(head + historyCapacity - 1) % historyCapacity].elapsed < 1.9)
+    if (count && elapsed - newest / historyTicksPerSecond < 1.9)
       return;
-    readings[head] = {static_cast<float>(elapsed), static_cast<float>(c)};
+    const auto ticks = static_cast<uint32_t>(std::lround(elapsed * historyTicksPerSecond));
+    // 32 s fits. Freshness ends a test after 30 s without a reading, so this only
+    // keeps older readings from being placed at the wrong time.
+    if (count && ticks - newest >= 1U << 20)
+      head = count = 0;
+    auto &reading = history->readings[head];
+    reading.gap = count ? ticks - newest : 0;
+    reading.c = std::max(-2048L, std::min(2047L, std::lround(c * historyStepsPerC)));
+    newest = ticks;
     head = (head + 1) % historyCapacity;
     count = std::min(historyCapacity, count + 1);
   }

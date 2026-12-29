@@ -49,6 +49,21 @@ describe('BrewPiSensorStore', () => {
         expect(store.loaded).toBe(true);
     });
 
+    it('does not offer the slot of an installed device that was not found', async () => {
+        const probe = { c: 1, b: 0, h: 2, p: 13, x: false, d: false, j: '0.000' };
+        mande.mockImplementation(() => ({ get: async () => [
+            { ...probe, f: 0, a: '2811111111111101', i: -1 },
+            { ...probe, f: 5, a: '2822222222222202', i: 0, m: true },
+        ] }));
+        const store = useBrewPiSensorStore();
+
+        await store.getDevices();
+
+        expect(store.devices.map(device => device.missing)).toEqual([false, true]);
+        expect(store.findNextDeviceIndex()).toBe(1);
+        expect(store.findDeviceByFunction(5).index).toBe(0);
+    });
+
     it('finds device by function correctly', () => {
         const store = useBrewPiSensorStore();
         const mockFunction = 2;

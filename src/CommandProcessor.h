@@ -66,6 +66,4 @@ private:
   // Device name
   static void printDeviceNames();
   static void setDeviceNames();
-
-  static void processSettingKeypair(JsonPair);
 };

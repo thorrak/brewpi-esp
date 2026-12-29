@@ -42,12 +42,22 @@ HostExtendedSettings extendedSettings;
 ValueActuator defaultActuator;
 void JSONSaveable::writeJsonToFile(const char*, const JsonDocument&) {}
 JsonDocument JSONSaveable::readJsonFromFile(const char*) { return JsonDocument(); }
+HostDisplay display;
 static char savedMode = Modes::off;
+static ControlSettings savedSettings;
+static ControlConstants savedConstants;
+void ControlSettings::loadFromFilesystem() { *this = savedSettings; }
+void ControlConstants::loadFromFilesystem() { *this = savedConstants; }
+void ControlConstants::storeToFilesystem() {
+    ++tempControl.constantsWrites;
+    savedConstants = *this;
+}
 void ControlSettings::storeToFilesystem() {
     ++tempControl.settingsWrites;
     tempControl.storedWithOutputActive = tempControl.cooler->isActive() ||
         tempControl.heater->isActive() || tempControl.light->isActive();
     savedMode = mode;
+    savedSettings = *this;
 }
 
 static temperature q9(double c) { return static_cast<temperature>(std::lround(c * 512 + C_OFFSET)); }
@@ -286,6 +296,91 @@ static void tuningLifecycleChecks() {
     assert(reader.load(persisted, 0));
     assert(persisted.tuning().predictive.coast_s == 900);
     std::remove("glycolTuning.json");
+}
+
+static void resetToDefaultsChecks() {
+    struct Running { char mode; uint8_t state; };
+    const Running cases[] = {
+        {Modes::beerConstant, COOLING}, {Modes::beerProfile, COOLING_MIN_TIME},
+        {Modes::beerConstant, HEATING}, {Modes::beerConstant, HEATING_MIN_TIME},
+        {Modes::beerConstant, WAITING_TO_COOL}, {Modes::beerConstant, WAITING_TO_HEAT},
+        {Modes::fridgeConstant, COOLING}, {Modes::beerConstant, IDLE},
+        {Modes::test, IDLE}, {Modes::off, STATE_OFF},
+    };
+    for (bool glycol : {false, true}) {
+        for (bool light_heats : {false, true}) {
+            for (const Running& running : cases) {
+                if (glycol && running.mode == Modes::fridgeConstant) continue;
+                Fixture fixture; ValueActuator fan;
+                attach(tempControl, fixture, fan);
+                auto& control = tempControl;
+                ticks.now_ms = 3000000;
+                extendedSettings.glycol = glycol;
+                control.cc.lightAsHeater = light_heats;
+                control.cs.mode = running.mode;
+                control.cs.beerSetting = control.cs.fridgeSetting = q9(4);
+                control.cs.coolEstimator = q9(9);
+                control.storeSettings();
+                control.state = running.state;
+                if (running.mode == Modes::test) {
+                    fixture.cooler.setActive(true); fixture.light.setActive(true); fan.setActive(true);
+                } else {
+                    control.updateOutputs();
+                }
+                const bool cooling = running.state == COOLING || running.state == COOLING_MIN_TIME ||
+                    running.mode == Modes::test;
+                assert(fixture.cooler.isActive() == cooling);
+
+                control.settingsWrites = 0;
+                CommandProcessor::setDefaultSettings();
+                // Everything is off before the save, which may be slow.
+                assert(!fixture.cooler.isActive() && !fixture.heater.isActive());
+                assert(!fixture.light.isActive() && !fan.isActive());
+                assert(!control.storedWithOutputActive);
+                assert(control.settingsWrites == 1);
+                assert(control.state == IDLE);
+                if (glycol && running.mode == Modes::test)
+                    assert(control.glycolRuntime.last_pump_active_s == 3000);
+
+                // The controller must still be off, with default settings, after a restart.
+                const ControlSettings defaults;
+                control.cs = ControlSettings();
+                control.cs.mode = Modes::beerConstant;
+                assert(savedSettings.beerSetting == defaults.beerSetting);
+                assert(savedSettings.fridgeSetting == defaults.fridgeSetting);
+                control.loadSettings();
+                assert(control.cs.mode == Modes::off);
+                assert(control.cs.coolEstimator == defaults.coolEstimator);
+                assert(control.cs.heatEstimator == defaults.heatEstimator);
+                control.updateState(); control.updateOutputs();
+                assert(!fixture.cooler.isActive() && !fixture.heater.isActive());
+            }
+        }
+    }
+
+    Fixture fixture; ValueActuator fan;
+    attach(tempControl, fixture, fan);
+    auto& control = tempControl;
+    control.cc.Kp = 77; control.cc.tempFormat = 'F';
+    control.storeConstants();
+    control.constantsWrites = 0;
+    CommandProcessor::setDefaultConstants();
+    assert(control.constantsWrites == 1);
+    control.cc.Kp = 1; control.cc.tempFormat = 'F';
+    control.loadConstants();
+    const ControlConstants defaults;
+    assert(control.cc.Kp == defaults.Kp && control.cc.tempFormat == defaults.tempFormat);
+
+    // The plain loaders are fallbacks for startup and must leave saved settings alone.
+    control.cs.mode = Modes::beerConstant;
+    control.cc.Kp = 77;
+    control.storeSettings(); control.storeConstants();
+    control.settingsWrites = control.constantsWrites = 0;
+    control.state = IDLE;
+    control.loadDefaultSettings(); control.loadDefaultConstants();
+    assert(control.settingsWrites == 0 && control.constantsWrites == 0);
+    assert(savedSettings.mode == Modes::beerConstant && savedConstants.Kp == 77);
+    std::puts("saved reset to default settings and constants checks passed");
 }
 
 #ifdef ENABLE_GLYCOL_LOGGING
@@ -662,5 +757,6 @@ int main() {
     loggingChecks();
 #endif
     tuningLifecycleChecks();
+    resetToDefaultsChecks();
     std::puts("selectable cooling BrewPi integration checks passed");
 }

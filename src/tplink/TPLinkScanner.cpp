@@ -156,14 +156,14 @@ void TPLinkScanner::scan_and_refresh() {
     if(!bp_wifi_is_connected())
         return;
 
-    if((unsigned long)(esp_timer_get_time() / 1000ULL) > (last_discover_at + (TPLINK_DISCOVER_EVERY * 1000))) {
+    if((uint64_t)(esp_timer_get_time() / 1000ULL) > (last_discover_at + (TPLINK_DISCOVER_EVERY * 1000))) {
         tp_link_scanner.send_discover();
-        last_discover_at = (unsigned long)(esp_timer_get_time() / 1000ULL);
+        last_discover_at = (uint64_t)(esp_timer_get_time() / 1000ULL);
     }
 
-    if((unsigned long)(esp_timer_get_time() / 1000ULL) > (last_refresh_at + (TPLINK_SAFETY_TIMEOUT_REFRESH * 1000))) {
+    if((uint64_t)(esp_timer_get_time() / 1000ULL) > (last_refresh_at + (TPLINK_SAFETY_TIMEOUT_REFRESH * 1000))) {
         tp_link_scanner.send_refresh();
-        last_refresh_at = (unsigned long)(esp_timer_get_time() / 1000ULL);
+        last_refresh_at = (uint64_t)(esp_timer_get_time() / 1000ULL);
     }
 
     tp_link_scanner.process_udp_incoming();

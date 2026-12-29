@@ -127,6 +127,11 @@ esp_err_t esp_core_dump_get_panic_reason(char* reason, size_t size) {
 }
 #endif
 
+// The crash dump routes only need these to link; the grouping of writes is covered by http_json_response.
+int httpd_req_to_sockfd(httpd_req_t*) { return 1; }
+esp_err_t httpd_sess_set_send_override(httpd_handle_t, int, httpd_send_func_t) { return ESP_OK; }
+int lwip_send(int, const void*, size_t size, int) { return static_cast<int>(size); }
+
 int main() {
     registrationError = ESP_FAIL;
     assert(CrashDump::registerRoutes(nullptr) == ESP_FAIL);

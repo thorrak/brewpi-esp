@@ -59,6 +59,7 @@ def main():
     functions += between(source, "struct ObservationCounts {", "bool controllerCheckpointed")
     functions += "".join(definition(source, name) for name in (
         "GlycolCooling::Algorithm algorithmForRun(", "const char *controllerPath(", "JsonObjectConst initialController(",
+        "void releaseTestMemory(", "bool reserveTestMemory(",
         "TestControllerPtr makeTestController(", "bool controllerPlan(",
         "void controllerRunMetadata(", "bool loadControllerCheckpoint(", "bool checkpointController(",
         "void finishControllers(", "void recordControllerRun(",

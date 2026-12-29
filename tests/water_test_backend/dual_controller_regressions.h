@@ -212,6 +212,9 @@ void dualFullDurationRegression() {
     assert(checkpoint["status"] == "completed" && checkpoint["reason"] == "duration_complete");
     assert(checkpoint["run_duration_complete"] == true);
     assert(checkpoint["observations"]["goal"] == 3);
+    // The checkpoint was built in memory reserved at start, not on a heap that
+    // hours of a real test have fragmented.
+    assert(WaterTest::scratchMemory.peak() > 0 && WaterTest::scratchMemory.fallbacks() == 0);
     if (run == 1) {
       assert(p.phase == Phase::ControllerTransition);
       dualWaitForTransition();

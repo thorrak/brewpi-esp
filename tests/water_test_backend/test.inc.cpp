@@ -77,6 +77,7 @@ void start() {
   assert(WaterTest::controlOwned());
   WaterTest::tick();
   assert(WaterTest::active() && WaterTest::program.hasHistory());
+  assert(WaterTest::needsRadio());
   assert(!WaterTest::physicalPump());
   assert(WaterTest::manifest["test_id"].as<std::string>().size() == 36);
   assert(WaterTest::manifest["test_id"].as<std::string>().find('\0') == std::string::npos);
@@ -119,6 +120,8 @@ void uploadOnce() {
 }
 void runScheduledUpload() {
   assert(Native::scheduledTask && WaterTest::uploaderTaskActive);
+  // Bluetooth stays off for the upload, unless control was resumed meanwhile.
+  assert(WaterTest::needsRadio() == (WaterTest::active() || WaterTest::controlOwned()));
   const auto deleted = Native::taskDeletes;
   Native::delays = 10000;
   try {
@@ -128,6 +131,7 @@ void runScheduledUpload() {
   }
   assert(Native::taskDeletes == deleted + 1 && Native::scheduledTask == nullptr);
   assert(!WaterTest::uploaderTaskActive && !WaterTest::uploaderBusy && Native::uploadWorkspace == nullptr);
+  assert(WaterTest::needsRadio() == WaterTest::active());
 }
 void finishEligibleStopped() {
   completeFirstPulse();
@@ -260,6 +264,7 @@ void verifyFlow(JsonVariantConst installation, const char *source, double value,
 #include "controller_observation_regressions.h"
 #include "controller_checkpoint_precision_regressions.h"
 #include "upload_streaming_regressions.h"
+#include "power_cut_regressions.h"
 int main(int argc, char **argv) {
   assert(argc == 3);
   Native::root = argv[2];
@@ -281,6 +286,8 @@ int main(int argc, char **argv) {
       scenario == "upload_lost_ack_retry" || scenario == "upload_incomplete_ack_retry" ||
       scenario == "upload_large_ack_retry" || scenario == "upload_workspace_allocation_failure") {
     verifyStreamingUpload(scenario);
+  } else if (powerCutRegression(scenario)) {
+    // The matching scenario already ran while evaluating this condition.
   } else if (scenario == "history_allocation_failure" || scenario == "history_held_allocation_failure") {
     const bool held = scenario == "history_held_allocation_failure";
     WaterTest::startupHold = held;
@@ -689,7 +696,7 @@ int main(int argc, char **argv) {
     JsonDocument state;
     WaterTest::status(state);
     assert(state["startup_interrupted"] == true && state["control_owned"] == true);
-    assert(state["can_start"] == true && state["can_resume"] == false);
+    assert(state["can_start"] == true && state["can_resume"] == true);
     assert(state["upload_status"] == "not_submitted" && WaterTest::manifest.isNull());
     auto d = survey();
     d["consent"] = false;
@@ -722,6 +729,8 @@ int main(int argc, char **argv) {
     JsonDocument state;
     WaterTest::status(state);
     assert(state["can_start"] == false && state["can_resume"] == false);
+    JsonDocument release;
+    assert(!WaterTest::requestResume(release, error));
     uploadOnce();
     assert(Native::payloads.empty());
     assert(files == std::distance(std::filesystem::directory_iterator(Native::root),
@@ -785,6 +794,21 @@ int main(int argc, char **argv) {
     assert(WaterTest::program.phase == Phase::Finished && WaterTest::program.totalPump == 10);
     verifyJournal();
     submit();
+  } else if (scenario == "bluetooth_during_upload") {
+    assert(!WaterTest::needsRadio());
+    start();
+    finishEligibleStopped();
+    assert(!WaterTest::needsRadio()); // nothing to send yet
+    WaterTest::startBackgroundServices();
+    WaterTest::tick();
+    assert(WaterTest::uploaderTaskActive && WaterTest::controlOwned() && WaterTest::needsRadio());
+    // Resumed control may depend on a Bluetooth probe, so it does not wait for the upload.
+    JsonDocument resume;
+    assert(WaterTest::requestResume(resume, error));
+    WaterTest::tick();
+    assert(WaterTest::uploaderTaskActive && !WaterTest::controlOwned() && !WaterTest::needsRadio());
+    runScheduledUpload();
+    assert(WaterTest::uploadState == "submitted" && !WaterTest::needsRadio());
   } else if (scenario == "resume_pending_upload") {
     start();
     finishEligibleStopped();

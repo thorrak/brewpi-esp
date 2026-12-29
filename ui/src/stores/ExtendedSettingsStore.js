@@ -29,7 +29,7 @@ export const useExtendedSettingsStore = defineStore("ExtendedSettingsStore", () 
         try {
             const remote_api = mande("/api/extended/", genCSRFOptions());
             const response = await remote_api.get();
-            if (response && response.extendedSettings) {
+            if (response && response.extendedSettings && response.minTimes) {
                 hasExtendedSettings.value = true;
                 extendedSettingsError.value = false;
 
@@ -53,11 +53,10 @@ export const useExtendedSettingsStore = defineStore("ExtendedSettingsStore", () 
                 COOL_PEAK_DETECT_TIME.value = response.minTimes.COOL_PEAK_DETECT_TIME;
                 HEAT_PEAK_DETECT_TIME.value = response.minTimes.HEAT_PEAK_DETECT_TIME;
             } else {
-                await clearExtendedSettings();
                 extendedSettingsError.value = true;
             }
         } catch (error) {
-            await clearExtendedSettings();
+            // Settings loaded earlier still apply. Other pages rely on them, such as for glycol mode.
             extendedSettingsError.value = true;
         }
     }

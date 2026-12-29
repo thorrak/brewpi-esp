@@ -38,8 +38,16 @@ struct TempControl {
     GlycolTuningStore glycolTuning;
     temperature storedBeerSetting = INVALID_TEMP;
     unsigned settingsWrites = 0;
+    unsigned constantsWrites = 0;
     bool storedWithOutputActive = false;
     void storeSettings();
+    void loadSettings();
+    void loadDefaultSettings();
+    void resetSettingsToDefaults();
+    void storeConstants();
+    void loadConstants();
+    void loadDefaultConstants();
+    void resetConstantsToDefaults();
     void initFilters();
     void loadGlycolParams();
     void resumeAfterWaterTest(const ControlSettings& saved);
@@ -62,3 +70,14 @@ struct HostExtendedSettings {
 };
 extern ValueActuator defaultActuator;
 extern HostExtendedSettings extendedSettings;
+
+// The two serial reset commands run their production bodies; replies are not needed here.
+struct HostDisplay { void printStationaryText() {} };
+extern HostDisplay display;
+#define logInfo(...) ((void)0)
+struct CommandProcessor {
+    static void setDefaultConstants();
+    static void setDefaultSettings();
+    static void sendControlConstants() {}
+    static void sendControlSettings() {}
+};

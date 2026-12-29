@@ -37,7 +37,6 @@
 #include "displays/DisplayBase.h"
 
 #ifdef BREWPI_IIC
-// DisplayLCD covers both I2C and SPI LCD20004, as well as OLED 4 bit
 #include "displays/DisplayLcd.h"
 #elif defined(BREWPI_TFT_ILI9341)
 #include "displays/DisplayTFT_ILI.h"

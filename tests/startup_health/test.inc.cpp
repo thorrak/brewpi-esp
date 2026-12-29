@@ -1,8 +1,10 @@
 int main(int argc, char** argv) {
     assert(argc == 2);
     const std::string scenario = argv[1];
-    if (scenario == "loop_normal" || scenario == "loop_fallback") {
-        Native::failLoop = scenario == "loop_fallback";
+    if (scenario == "loop_normal" || scenario == "loop_fallback" ||
+        scenario == "loop_normal_single_core" || scenario == "loop_fallback_single_core") {
+        Native::failLoop = scenario.find("fallback") != std::string::npos;
+        if (scenario.find("single_core") != std::string::npos) Native::coreCount = 1;
         Native::stopAfterDelays = 3;
         if (!Native::failLoop) {
             app_main();
@@ -17,7 +19,32 @@ int main(int argc, char** argv) {
         const auto state = RuntimeHealth::snapshot();
         assert(state.loopStarted && state.loopIterations == 3 && Native::loopCalls == 3);
         assert(state.loopTaskFallback == Native::failLoop);
+        assert(Native::loopCore == Native::coreCount - 1);
         assert(state.lastLoopUs == Native::now - 10000);
+        return 0;
+    }
+    if (scenario.rfind("watchdog_", 0) == 0) {
+        const bool hung = scenario.rfind("watchdog_hung", 0) == 0;
+        Native::failLoop = scenario.find("fallback") != std::string::npos;
+        if (scenario == "watchdog_retry") Native::watchdog.addFailures = 1;
+        Native::stopAfterDelays = 3;
+        // The longest pass that is not a hang takes about 85 seconds.
+        Native::loopDurationUs = (hung ? 24 * 3600 : 90) * 1000000ULL;
+        bool reset = false;
+        try {
+            app_main();
+            assert(!Native::failLoop && !Native::watchdog.watchingLoop);
+            Native::loopTask(nullptr);
+        } catch (const StopLoop&) {
+        } catch (const WatchdogReset&) {
+            reset = true;
+        }
+        assert(Native::watchdog.watchingLoop && reset == hung);
+        assert(Native::loopCalls == (hung ? 1u : 3u));
+        if (hung) assert(Native::now - RuntimeHealth::snapshot().lastLoopUs <= 180 * 1000000ULL);
+        // Starved idle tasks only ever caused a warning. They share the
+        // watchdog's panic setting, so they must not stay subscribed to it.
+        assert(Native::watchdog.panics && Native::watchdog.idleCores == 0);
         return 0;
     }
     if (scenario == "health_read_only") {

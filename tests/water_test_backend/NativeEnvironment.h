@@ -24,6 +24,7 @@ namespace Native {
 inline std::string root;
 inline uint64_t clock = 1000000, fsyncDelayUs = 0;
 inline std::string removeFailurePath, openFailurePath;
+inline int removalsBeforePowerCut = -1;
 inline std::function<void()> fsyncHook, truncateHook;
 inline std::function<void(int)> delayHook;
 inline bool failUploadAllocation = false;
@@ -60,6 +61,7 @@ inline void (*scheduledTask)(void *) = nullptr;
 inline void *scheduledTaskArgument = nullptr;
 inline std::vector<std::string> payloads;
 struct Yield {};
+struct PowerCut {};
 struct TaskDeleted : Yield {};
 } // namespace Native
 constexpr unsigned MALLOC_CAP_8BIT = 1;
@@ -174,7 +176,11 @@ inline bool fs_exists(const char *path) { return std::filesystem::exists(Native:
 inline bool fs_remove(const char *path) {
   if (Native::removeFailurePath == path)
     return false;
-  return ::remove((Native::root + path).c_str()) == 0;
+  if (::remove((Native::root + path).c_str()) != 0)
+    return false;
+  if (Native::removalsBeforePowerCut > 0 && --Native::removalsBeforePowerCut == 0)
+    throw Native::PowerCut{};
+  return true;
 }
 inline FILE *fs_open(const char *path, const char *mode) {
   if (Native::openFailurePath == path)

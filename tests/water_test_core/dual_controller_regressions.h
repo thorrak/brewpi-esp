@@ -79,7 +79,8 @@ inline void transitionRejectsCoolingAndRequiresCoveredFreshWindows() {
   p.endControllerRun(p.lastSample);
   const double ended = p.controllerRunEnded;
   for (double t = ended + 1; t <= ended + controllerTransitionSeconds && p.active(); ++t) {
-    p.sample(t, 20 - (t - ended) * .0001, true, t);
+    // 1.4 C an hour in the probe's 1/16 C steps, the only values the history stores.
+    p.sample(t, std::round((20 - (t - ended) * .0004) * 16) / 16, true, t);
     p.tick(t);
   }
   assert(!p.active() && p.outcome == End::Inconclusive);

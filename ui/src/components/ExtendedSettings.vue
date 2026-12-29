@@ -6,11 +6,16 @@
     <div class="mx-auto max-w-7xl px-4 sm:px-6 md:px-8">
       <div class="py-4">
         <div>
+          <div v-if="!loading && (!settingsLoaded || !ControlConstantsStore.hasControlConstants)" role="alert" class="mb-6 rounded-md bg-red-50 p-4">
+            <p class="text-sm text-red-700">{{ $t("extended_settings.load_failed") }}</p>
+            <button type="button" @click="loadSettings()" class="mt-3 inline-flex justify-center rounded-md border border-gray-300 bg-white py-2 px-4 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2">{{ $t("extended_settings.retry_load") }}</button>
+          </div>
+
           <form class="space-y-8 divide-y divide-gray-200" @submit.prevent="submitForm">
             <div class="space-y-8 divide-y divide-gray-200">
 
 
-              <div v-if="ExtendedSettingsStore.hasExtendedSettings">
+              <div v-if="settingsLoaded">
                 <div>
                   <h3 class="text-lg font-medium leading-6 text-gray-900">{{ $t("extended_settings.controller_settings") }}</h3>
                   <p class="mt-1 text-sm text-gray-500">{{ $t("extended_settings.controller_settings_msg") }}</p>
@@ -90,7 +95,7 @@
 
               </div>
 
-              <div>
+              <div v-if="settingsLoaded">
                 <div>
                   <h3 class="text-lg font-medium leading-6 text-gray-900 mt-4">{{ $t("extended_settings.min_times_header") }}</h3>
                   <p class="mt-1 text-sm text-gray-500">{{ $t("extended_settings.min_times_desc") }}</p>
@@ -162,7 +167,7 @@
               </div>
             </div>
 
-            <div v-if="selectedSettingSet.value === 2">
+            <div v-if="settingsLoaded && selectedSettingSet.value === 2">
               <!-- MIN_COOL_OFF_TIME -->
               <div class="mb-3">
                 <label for="min-cool-off" class="block text-sm font-medium leading-6 text-gray-900">{{ $t("extended_settings.min_cool_off_time") }}</label>
@@ -254,7 +259,7 @@
 
 
               <span class="text-sm font-medium text-gray-900">{{ $t("extended_settings.current_temperature_units") }}:
-                <span class="pl-2"><TempUnitsChangeModal /></span>
+                <span class="pl-2"><TempUnitsChangeModal v-if="ControlConstantsStore.hasControlConstants" /><template v-else>--</template></span>
               </span>
             </div>
 
@@ -264,7 +269,7 @@
               <p v-else-if="settingsSaved" role="status" class="mb-3 text-sm text-green-700">{{ $t("extended_settings.saved") }}</p>
               <div class="flex justify-end">
                 <!--          <button type="button" class="rounded-md border border-gray-300 bg-white py-2 px-4 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2">Cancel</button>-->
-                <button type="submit" :disabled="saving" class="ml-3 inline-flex justify-center rounded-md border border-transparent bg-indigo-600 py-2 px-4 text-sm font-medium text-white shadow-sm hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:opacity-50">{{ $t("sitewide.save") }}</button>
+                <button type="submit" :disabled="saving || !settingsLoaded" class="ml-3 inline-flex justify-center rounded-md border border-transparent bg-indigo-600 py-2 px-4 text-sm font-medium text-white shadow-sm hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:opacity-50">{{ $t("sitewide.save") }}</button>
               </div>
             </div>
 
@@ -302,6 +307,8 @@ let glycol = ref(false);
 let glycolCoolingAlgorithm = ref(null);
 let settingsSaved = ref(false);
 let saving = ref(false);
+let loading = ref(true);
+let settingsLoaded = ref(false);  // The form holds defaults until then, which must not be saved
 let invertTFT = ref(false);
 let resetScreenOnPin = ref(false);
 let SETTINGS_CHOICE = ref(0);
@@ -319,16 +326,27 @@ let tempUnits = ref("");
 
 onMounted(() => {
   // Retrieve initial data
-  ExtendedSettingsStore.getExtendedSettings().then(() => {
-    updateCachedSettings();
-  });
-  ControlConstantsStore.getControlConstants().then(() => {
-    tempUnits.value = ControlConstantsStore.tempFormat;
-  })
+  loadSettings();
 });
 
+// Also used to try again. Settings that did load are left alone then, so a retry does not discard edits.
+async function loadSettings() {
+  loading.value = true;
+  await Promise.all([
+    settingsLoaded.value || ExtendedSettingsStore.getExtendedSettings().then(() => {
+      if (ExtendedSettingsStore.extendedSettingsError) return;
+      updateCachedSettings();
+      settingsLoaded.value = true;
+    }),
+    ControlConstantsStore.getControlConstants().then(() => {
+      tempUnits.value = ControlConstantsStore.tempFormat;
+    }),
+  ]);
+  loading.value = false;
+}
+
 async function submitForm() {
-  if (saving.value) return;
+  if (saving.value || !settingsLoaded.value) return;
   saving.value = true;
   settingsSaved.value = false;
   const loader = $loading.show({});
