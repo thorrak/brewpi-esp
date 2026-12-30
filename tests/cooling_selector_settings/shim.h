@@ -63,6 +63,9 @@ struct httpServer {
 };
 extern httpServer http_server;
 
+struct restHandler { bool force_full_config_send = false; };
+extern restHandler rest_handler;
+
 struct PiLink {
     std::string incoming;
     std::string outgoing;

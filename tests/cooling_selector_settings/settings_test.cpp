@@ -11,6 +11,7 @@ ExtendedSettings extendedSettings;
 MinTimes minTimes;
 Display display;
 httpServer http_server;
+restHandler rest_handler;
 PiLink piLink;
 Logger Log;
 
@@ -291,14 +292,38 @@ static void verify_custom_times() {
     assert(update(R"({"glycol":false,"SETTINGS_CHOICE":2,"MIN_COOL_OFF_TIME":411,"MIN_HEAT_OFF_TIME":412,"MIN_COOL_ON_TIME":413,"MIN_HEAT_ON_TIME":414,"MIN_COOL_OFF_TIME_FRIDGE_CONSTANT":415,"MIN_SWITCH_TIME":416,"COOL_PEAK_DETECT_TIME":417,"HEAT_PEAK_DETECT_TIME":418})"));
     reboot();
     expect_times(411, 412, 413, 414, 415, 416, 417, 418);
-    // Custom times are the user's own and survive a change of controller type.
-    for (const char *type : {R"({"glycol":true})", R"({"glycol":false})"}) {
-        assert(update(type));
-        expect_times(411, 412, 413, 414, 415, 416, 417, 418);
-        reboot();
-        expect_times(411, 412, 413, 414, 415, 416, 417, 418);
-        assert(minTimes.settings_choice == MIN_TIMES_CUSTOM);
+    // Other settings leave them alone.
+    assert(update(R"({"glycol":false,"largeTFT":true})") && update(R"({"largeTFT":false})"));
+    expect_times(411, 412, 413, 414, 415, 416, 417, 418);
+    // They were chosen for one controller type, so a change of type replaces them. The settings page sends the times it
+    // loaded along with that change, which must not bring them back. Neither must Telnet.
+    const std::string custom = R"("SETTINGS_CHOICE":2,"MIN_COOL_OFF_TIME":31,"MIN_HEAT_OFF_TIME":32,"MIN_COOL_ON_TIME":33,"MIN_HEAT_ON_TIME":34,"MIN_COOL_OFF_TIME_FRIDGE_CONSTANT":35,"MIN_SWITCH_TIME":36,"COOL_PEAK_DETECT_TIME":37,"HEAT_PEAK_DETECT_TIME":38})";
+    for (bool on : {true, false, true, false}) {
+        static int change = 0;
+        const std::string glycol = std::string(R"({"glycol":)") + (on ? "true" : "false");
+        const std::string unchanged = std::string(R"({"glycol":)") + (on ? "false" : "true");
+        assert(update(unchanged + "," + custom));
+        expect_times(31, 32, 33, 34, 35, 36, 37, 38);
+        if (change++ < 2) {
+            assert(update(glycol + "," + custom));
+        } else {
+            CommandProcessor processor;
+            piLink.incoming = glycol + "}";
+            processor.processExtendedSettingsJson();
+        }
+        assert(extendedSettings.glycol == on);
+        for (int restart = 0; restart < 2; ++restart) {
+            on ? expect_glycol() : expect_compressor();
+            assert(minTimes.settings_choice == MIN_TIMES_DEFAULT);
+            expect_file_matches_memory();
+            reboot();
+        }
     }
+    // A preset chosen in the same save still counts.
+    assert(update(R"({"glycol":true,"SETTINGS_CHOICE":1})") && minTimes.settings_choice == MIN_TIMES_LOW_DELAY);
+    expect_glycol();
+    assert(update(R"({"glycol":false,"SETTINGS_CHOICE":1})") && minTimes.settings_choice == MIN_TIMES_LOW_DELAY);
+    expect_low_delay();
     // Missing or unusable times fall back to the normal set for the controller type.
     write_saved(R"({"SETTINGS_CHOICE":2,"MIN_COOL_OFF_TIME":411,"MIN_SWITCH_TIME":-5})", MinTimes::filename);
     reboot();
@@ -310,6 +335,27 @@ static void verify_custom_times() {
     assert(minTimes.settings_choice == MIN_TIMES_CUSTOM);
 }
 
+// Fermentrack hears about glycol mode straight away. The rest can wait for the regular push.
+static void verify_glycol_changes_are_pushed() {
+    CommandProcessor processor;
+    assert(update(R"({"glycol":false})"));
+    auto pushed = [] { const bool result = rest_handler.force_full_config_send; rest_handler.force_full_config_send = false; return result; };
+    pushed();
+    for (const char *request : {R"({"glycol":true})", R"({"glycol":false,"largeTFT":true})"}) {
+        assert(update(request) && pushed());
+        assert(update(request) && !pushed()); // No change
+    }
+    assert(!update(R"({"glycol":true,"largeTFT":1})") && !pushed());
+    assert(update(R"({"largeTFT":false})") && !pushed());
+    for (const char *request : {R"({"glycol":true})", R"({"glycol":false})"}) {
+        piLink.incoming = request;
+        processor.processExtendedSettingsJson();
+        assert(pushed());
+        processor.processExtendedSettingsJson();
+        assert(!pushed());
+    }
+}
+
 int main() {
     verify_defaults_and_reload();
     verify_partial_and_idempotent_updates();
@@ -318,6 +364,7 @@ int main() {
     verify_min_times_follow_controller_type();
     verify_saved_times_are_repaired();
     verify_custom_times();
+    verify_glycol_changes_are_pushed();
     verify_http_leaves_drawing_to_the_loop();
     std::cout << "Cooling selector settings: defaults, persistence, partial HTTP updates, atomic rejection, Telnet, minimum times, and deferred drawing passed\n";
 }

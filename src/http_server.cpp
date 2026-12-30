@@ -471,9 +471,11 @@ bool processExtendedSettingsJson(const JsonDocument& json, bool triggerUpstreamU
     }
 
     // Glycol Mode
+    bool glycolChanged = false;
     if(json[ExtendedSettingsKeys::glycol].is<bool>()) {
         if(extendedSettings.glycol != json[ExtendedSettingsKeys::glycol].as<bool>()) {
             extendedSettings.setGlycol(json[ExtendedSettingsKeys::glycol].as<bool>());
+            glycolChanged = true;
             saveSettings = true;
         }
     }
@@ -521,7 +523,10 @@ bool processExtendedSettingsJson(const JsonDocument& json, bool triggerUpstreamU
 #endif
 
     // SETTINGS_CHOICE
-    if(json[MinTimesKeys::SETTINGS_CHOICE].is<uint8_t>()) {
+    // The settings page sends every minimum time it loaded with each save. If glycol mode changed as well, a custom set
+    // is still the one for the other controller type, and would undo what setGlycol() did.
+    const bool outdatedTimes = glycolChanged && json[MinTimesKeys::SETTINGS_CHOICE].as<uint8_t>() == MIN_TIMES_CUSTOM;
+    if(json[MinTimesKeys::SETTINGS_CHOICE].is<uint8_t>() && !outdatedTimes) {
         if(minTimes.settings_choice != json[MinTimesKeys::SETTINGS_CHOICE].as<uint8_t>() && json[MinTimesKeys::SETTINGS_CHOICE].as<uint8_t>() <= MIN_TIMES_CUSTOM) {
             minTimes.settings_choice = (MinTimesSettingsChoice) json[MinTimesKeys::SETTINGS_CHOICE].as<uint8_t>();
             saveMinTimes = true;
@@ -595,6 +600,9 @@ bool processExtendedSettingsJson(const JsonDocument& json, bool triggerUpstreamU
         minTimes.setDefaults();
         minTimes.storeToFilesystem();
     }
+
+    // Glycol mode changes what Fermentrack shows and offers, so don't leave it waiting for the next regular push
+    if(glycolChanged) rest_handler.force_full_config_send = true;
     return true;
 }
 

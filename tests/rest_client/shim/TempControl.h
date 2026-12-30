@@ -12,7 +12,9 @@ struct FilteredSensor {
 enum { IDLE = 0 };
 
 // run.py takes the bodies that save, reset and set filters from TempControl.cpp.
-// Setting a mode or temperature only records it: control itself has its own tests.
+// Setting a mode or temperature only records it: control itself has its own tests. Glycol mode does swap fridge
+// constant for beer constant, as in TempControl.cpp.
+extern ExtendedSettings extendedSettings;
 struct TempControl {
     static ControlConstants cc;
     static ControlSettings cs;
@@ -21,7 +23,9 @@ struct TempControl {
     static uint8_t state;
     static temperature storedBeerSetting;
 
-    static void setMode(char mode, bool = false) { cs.mode = mode; }
+    static void setMode(char mode, bool = false) {
+        cs.mode = extendedSettings.glycol && mode == Modes::fridgeConstant ? Modes::beerConstant : mode;
+    }
     static void setBeerTemp(temperature value) { cs.beerSetting = value; }
     static void setFridgeTemp(temperature value) { cs.fridgeSetting = value; }
     static void resetGlycolControl() {}
