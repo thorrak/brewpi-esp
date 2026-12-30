@@ -28,7 +28,7 @@ void restHandler::apply_pending_messages() {
     // Apply locally and queue acks for one-at-a-time processing. One-time actions wait for perform_next_action().
 
     // Settings updates require an HTTP GET to fetch config — defer to fetch_and_apply_config()
-    if(messages.updated_cs || messages.updated_cc || messages.updated_mt || messages.updated_devices) {
+    if(messages.updated_cs || messages.updated_cc || messages.updated_mt || messages.updated_es || messages.updated_devices) {
         needs_config_fetch = true;
     }
 
@@ -216,8 +216,26 @@ static void load_min_times_from_doc(JsonVariantConst times) {
     minTimes.storeToFilesystem();
 }
 
+/**
+ * \brief Apply the extended settings sent by Fermentrack
+ *
+ * Settings that were not sent are left alone. If any of them is invalid, none are applied.
+ */
+static void load_extended_settings_from_doc(JsonVariantConst settings) {
+    JsonDocument doc;
+    doc.set(settings);
+    if (!ExtendedSettings::validateSettingsJson(doc)) {
+        Log.warningln("Ignoring extended settings: missing or invalid");
+        return;
+    }
+
+    for (JsonPair kv : doc.as<JsonObject>())
+        extendedSettings.processSettingKeypair(kv);
+    extendedSettings.storeToFilesystem();
+}
+
 bool restHandler::fetch_and_apply_config() {
-    Log.infoln("Message received: updated_cs/cc/mt");
+    Log.infoln("Message received: updated_cs/cc/mt/es");
 
     std::string payload;
     char url[256] = "";
@@ -282,9 +300,19 @@ bool restHandler::fetch_and_apply_config() {
             pending_acks.updated_devices = true;
         }
 
+        const bool was_glycol = extendedSettings.glycol;
+        if(messages.updated_es) {
+            Log.verboseln("Updating extended settings");
+            load_extended_settings_from_doc(doc["config"]["es"]);
+            pending_acks.updated_es = true;  // Even if they were refused, or the same ones would be fetched again
+        }
+
         if(messages.updated_mt) {
-            Log.verboseln("Updating minimum times");
-            load_min_times_from_doc(doc["config"]["mt"]);
+            // After a change of controller type these are for the other type, and glycol times would short cycle a compressor
+            if(extendedSettings.glycol == was_glycol) {
+                Log.verboseln("Updating minimum times");
+                load_min_times_from_doc(doc["config"]["mt"]);
+            }
             pending_acks.updated_mt = true;  // Even if they were refused, or the same ones would be fetched again
         }
     }
@@ -294,6 +322,7 @@ bool restHandler::fetch_and_apply_config() {
     messages.updated_cc = false;
     messages.updated_devices = false;
     messages.updated_mt = false;
+    messages.updated_es = false;
 
     acks_follow_config = true;
     needs_config_fetch = false;

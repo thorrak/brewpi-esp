@@ -484,7 +484,7 @@ void ExtendedSettings::processSettingKeypair(JsonPair kv) {
  *
  * When switching between compressor and glycol modes, the controller is
  * set to 'off' to prevent unexpected behavior. Sensor assignments remain
- * unchanged.
+ * unchanged. Custom minimum times are replaced by the default ones.
  *
  * \param setting - The new setting
  */
@@ -495,6 +495,9 @@ void ExtendedSettings::setGlycol(bool setting) {
         // This is done via TempControl to ensure proper state management
         extern TempControl tempControl;
         tempControl.setMode(Modes::off, true);
+
+        // Custom times were chosen for the other controller type, and glycol times would short cycle a compressor
+        if (minTimes.settings_choice == MIN_TIMES_CUSTOM) minTimes.settings_choice = MIN_TIMES_DEFAULT;
     }
     glycol = setting;
     minTimes.setDefaults();

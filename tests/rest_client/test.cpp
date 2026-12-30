@@ -353,6 +353,178 @@ static void test_unchanged_min_times_keep_the_preset() {
     assert(!server.flags["updated_mt"]);
 }
 
+// --- Extended settings ----------------------------------------------------------
+
+static const std::vector<int> GLYCOL_TIMES = {MIN_TIMES_DEFAULT, 30, 30, 30, 30, 30, 60, 300, 300, 1000, 10};
+static const std::vector<int> COMPRESSOR_TIMES = {MIN_TIMES_DEFAULT, 300, 300, 180, 180, 600, 600, 1800, 900, 1000, 10};
+
+static JsonDocument last_push() {
+    for (auto request = requests.rbegin(); request != requests.rend(); ++request)
+        if (request->method == "PUT" && request->url.find("/fullconfig/") != std::string::npos) {
+            JsonDocument doc;
+            assert(!deserializeJson(doc, request->body));
+            return doc;
+        }
+    assert(!"Nothing was pushed");
+    return JsonDocument();
+}
+
+static ExtendedSettings saved_extended_settings() {
+    ExtendedSettings saved;
+    saved.loadFromFilesystem();
+    return saved;
+}
+
+static void test_glycol_mode_is_applied_and_reported() {
+    for (bool on : {true, false}) {
+        Fermentrack server;
+        boot(server);
+        extendedSettings.setGlycol(!on);
+        tempControl.cs.mode = Modes::beerConstant;
+        run_for(40); // Past the push that follows a restart
+        requests.clear();
+        server.es = on ? R"({"glycol":true})" : R"({"glycol":false})";
+        server.flags["updated_es"] = true;
+        const uint64_t asked = now_ms();
+        while (extendedSettings.glycol != on || count("PUT", "/fullconfig/") == 0) {
+            assert(now_ms() - asked < 35000); // Not left for the push every 5 minutes
+            pass();
+        }
+        assert(tempControl.cs.mode == Modes::off);
+        assert(min_times() == (on ? GLYCOL_TIMES : COMPRESSOR_TIMES));
+        assert(saved_extended_settings().glycol == on);
+        // The push comes after the ack, so Fermentrack can tell a refusal from a change still on its way.
+        assert(!server.flags["updated_es"] && count("PATCH", "/messages/") == 1);
+        assert(last_push()["es"]["glycol"] == on);
+
+        // Once is enough. The mode chosen afterwards stays.
+        tempControl.cs.mode = Modes::beerConstant;
+        run_for(600);
+        assert(count("GET", "/fullconfig/") == 1 && count("PATCH", "/messages/") == 1);
+        assert(tempControl.cs.mode == Modes::beerConstant);
+    }
+}
+
+// Fermentrack must not offer this to firmware that would leave the request waiting forever.
+static void test_support_for_extended_settings_is_reported() {
+    Fermentrack server;
+    boot(server);
+    run_for(40);
+    const JsonDocument push = last_push();
+    assert(push["capabilities"].size() == 1 && push["capabilities"][0] == "updated_es");
+}
+
+static void test_other_extended_settings_are_kept() {
+    Fermentrack server;
+    boot(server);
+    extendedSettings.largeTFT = extendedSettings.resetScreenOnPin = true;
+    extendedSettings.glycolCoolingAlgorithm = GlycolCooling::Algorithm::PulseDose;
+    server.es = R"({"glycol":true,"unknown":1})";
+    server.flags["updated_es"] = true;
+    run_for(60);
+    for (const ExtendedSettings& settings : {extendedSettings, saved_extended_settings()}) {
+        assert(settings.glycol && settings.largeTFT && settings.resetScreenOnPin && !settings.invertTFT);
+        assert(settings.glycolCoolingAlgorithm == GlycolCooling::Algorithm::PulseDose);
+    }
+}
+
+static void test_bad_extended_settings_change_nothing() {
+    for (const char* settings : {"{}", "null", "[]", "true", R"({"glycol":1})", R"({"glycol":"true"})", R"({"glycol":null})",
+                                 R"({"glycol":true,"largeTFT":1})", R"({"glycol":true,"glycolCoolingAlgorithm":"unknown"})",
+                                 R"({"glycol":false})"}) {
+        Fermentrack server;
+        boot(server);
+        tempControl.cs.mode = Modes::beerConstant;
+        const std::vector<int> before = min_times();
+        server.es = settings;
+        server.flags["updated_es"] = true;
+        run_for(60);
+        assert(!extendedSettings.glycol && !extendedSettings.largeTFT);
+        assert(tempControl.cs.mode == Modes::beerConstant && min_times() == before);
+        assert(!server.flags["updated_es"]); // Or the same settings would be fetched forever
+        assert(count("GET", "/fullconfig/") == 1);
+        assert(last_push()["es"]["glycol"] == false);
+    }
+    // A server that sets the flag without having the settings
+    Fermentrack server;
+    boot(server);
+    server.config_reply = [](Reply& reply) { reply.body = R"({"success":true,"config":{"cc":{},"mt":{},"devices":[]}})"; };
+    server.flags["updated_es"] = true;
+    run_for(60);
+    assert(!extendedSettings.glycol && !server.flags["updated_es"]);
+}
+
+// Times that Fermentrack has from before the change are for the other controller type.
+static void test_min_times_do_not_follow_a_change_of_glycol_mode() {
+    for (bool on : {true, false}) {
+        for (bool custom_in_use : {true, false}) {
+            Fermentrack server;
+            boot(server);
+            extendedSettings.setGlycol(!on);
+            if (custom_in_use) {
+                minTimes.settings_choice = MIN_TIMES_CUSTOM;
+                minTimes.MIN_COOL_OFF_TIME = 31;
+            }
+            server.es = on ? R"({"glycol":true})" : R"({"glycol":false})";
+            server.mt = MIN_TIMES;
+            server.flags["updated_es"] = server.flags["updated_mt"] = true;
+            run_for(60);
+            assert(extendedSettings.glycol == on);
+            assert(min_times() == (on ? GLYCOL_TIMES : COMPRESSOR_TIMES));
+            assert(!server.flags["updated_es"] && !server.flags["updated_mt"]);
+        }
+    }
+    // Without a change they are applied as usual.
+    Fermentrack server;
+    boot(server);
+    server.es = R"({"glycol":false})";
+    server.mt = MIN_TIMES;
+    server.flags["updated_es"] = server.flags["updated_mt"] = true;
+    run_for(60);
+    assert(minTimes.settings_choice == MIN_TIMES_CUSTOM && minTimes.MIN_COOL_OFF_TIME == 301);
+}
+
+// A reset leaves the extended settings alone, so it does not replace this change either.
+static void test_extended_settings_are_applied_after_a_reset() {
+    for (const char* action : {"reset_eeprom", "default_cc", "default_cs"}) {
+        Fermentrack server;
+        boot(server);
+        server.es = R"({"glycol":true})";
+        server.flags[action] = server.flags["updated_es"] = true;
+        run_for(60);
+        assert(extendedSettings.glycol);
+        assert(!server.flags[action] && !server.flags["updated_es"]);
+    }
+}
+
+// The setpoint is for a fridge. Beer constant mode would chill the beer to it.
+static void test_fridge_constant_does_not_reach_the_beer() {
+    for (char mode : {Modes::beerConstant, Modes::beerProfile, Modes::off}) {
+        Fermentrack server;
+        boot(server);
+        extendedSettings.setGlycol(true);
+        tempControl.cs.mode = mode;
+        tempControl.cs.beerSetting = tempFrom("68.00 F");
+        server.mode = "f";
+        server.setpoint = "34.00 F";
+        server.flags["refresh_config"] = true;
+        run_for(60);
+        assert(tempControl.cs.mode == mode && tempControl.cs.beerSetting == tempFrom("68.00 F"));
+        assert(!server.flags["refresh_config"]); // The rest of the reply still counts
+        server.mode = "b";
+        server.setpoint = "66.00 F";
+        run_for(30);
+        assert(tempControl.cs.mode == Modes::beerConstant && tempControl.cs.beerSetting == tempFrom("66.00 F"));
+    }
+    // It still works with a fridge.
+    Fermentrack server;
+    boot(server);
+    server.mode = "f";
+    server.setpoint = "34.00 F";
+    run_for(30);
+    assert(tempControl.cs.mode == Modes::fridgeConstant && tempControl.cs.fridgeSetting == tempFrom("34.00 F"));
+}
+
 static bool restarts_within(unsigned seconds) {
     try {
         run_for(seconds);
@@ -762,6 +934,13 @@ int main(int argc, char** argv) {
         TEST(test_min_times_are_applied_and_kept),
         TEST(test_bad_min_times_change_nothing),
         TEST(test_unchanged_min_times_keep_the_preset),
+        TEST(test_glycol_mode_is_applied_and_reported),
+        TEST(test_support_for_extended_settings_is_reported),
+        TEST(test_other_extended_settings_are_kept),
+        TEST(test_bad_extended_settings_change_nothing),
+        TEST(test_min_times_do_not_follow_a_change_of_glycol_mode),
+        TEST(test_extended_settings_are_applied_after_a_reset),
+        TEST(test_fridge_constant_does_not_reach_the_beer),
         TEST(test_restart_waits_for_its_acknowledgement),
         TEST(test_restart_pending_through_an_outage),
         TEST(test_restart_with_a_lost_reply_still_happens_once),

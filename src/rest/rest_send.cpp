@@ -347,6 +347,9 @@ bool restHandler::send_full_config() {
         doc["devices"] = devices.as<JsonArray>();
         doc["uptime"] = esp_timer_get_time();
 
+        // Earlier versions never act on updated_es or acknowledge it, so Fermentrack needs to know that this one does
+        doc["capabilities"].add(RestMessagesKeys::updated_es);
+
         doc[UpstreamSettingsKeys::deviceID] = upstreamSettings.deviceID;
         doc[UpstreamSettingsKeys::apiKey] = upstreamSettings.apiKey;
 
@@ -527,6 +530,13 @@ bool restHandler::send_status() {
 
             if(has_messages)
                 messages_pending_on_server = true;
+        }
+
+        // There is no fridge constant mode in glycol mode, and setMode() would pick beer constant instead. The setpoint
+        // sent with it is meant for a fridge, so it must not be used for the beer.
+        if(extendedSettings.glycol && (doc["updated_mode"] | "")[0] == Modes::fridgeConstant) {
+            Log.warningln("Ignoring fridge constant mode, which glycol mode does not have");
+            return true;
         }
 
         if(doc["updated_mode"].is<const char *>()) {

@@ -166,7 +166,7 @@ struct Fermentrack {
     int messages_status = 200;
     std::map<std::string, bool> flags;
     std::string mode, setpoint;           // Sent with status replies when set
-    std::string cc = CONSTANTS, mt = "{}", devices = "[]";
+    std::string cc = CONSTANTS, mt = "{}", es = "{}", devices = "[]";
     std::function<void(Reply&)> config_reply;
     std::function<void(Reply&)> register_reply;
 
@@ -211,7 +211,7 @@ struct Fermentrack {
         } else if (request.method == "GET") {
             assert(contains(request.url, "/fullconfig/"));
             reply.body = R"({"success":true,"message":"Full config retrieved","msg_code":0,"config":{"cc":)" + cc +
-                R"(,"mt":)" + mt + R"(,"devices":)" + devices + "}}";
+                R"(,"mt":)" + mt + R"(,"es":)" + es + R"(,"devices":)" + devices + "}}";
             if (config_reply) config_reply(reply);
         } else {
             assert(contains(request.url, "/fullconfig/") && request.method == "PUT");
@@ -254,6 +254,7 @@ static void boot(Fermentrack& server, uint64_t uptime_ms = 0) {
     FakeHeap::largest = SIZE_MAX;
     FakeHeap::biggest_request = 0;
     deviceManager.updated.clear();
+    extendedSettings.setDefaults();
     minTimes.settings_choice = MIN_TIMES_DEFAULT;
     minTimes.setDefaults();
     tempControl.cc.setDefaults();
