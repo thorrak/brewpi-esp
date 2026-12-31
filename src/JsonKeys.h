@@ -156,6 +156,7 @@ constexpr auto firmwareVersion = "fwVersion";
 constexpr auto firmwareRelease = "fwRelease";
 constexpr auto firmwareRevision = "fwRevision";
 constexpr auto firmwareTag = "fwTag";
+constexpr auto displayType = "displayType";
 }; // namespace UpstreamSettingsKeys
 
 

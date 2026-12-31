@@ -347,9 +347,6 @@ bool restHandler::send_full_config() {
         doc["devices"] = devices.as<JsonArray>();
         doc["uptime"] = esp_timer_get_time();
 
-        // Earlier versions never act on updated_es or acknowledge it, so Fermentrack needs to know that this one does
-        doc["capabilities"].add(RestMessagesKeys::updated_es);
-
         doc[UpstreamSettingsKeys::deviceID] = upstreamSettings.deviceID;
         doc[UpstreamSettingsKeys::apiKey] = upstreamSettings.apiKey;
 
@@ -357,6 +354,13 @@ bool restHandler::send_full_config() {
         doc[UpstreamSettingsKeys::firmwareRevision] = Config::Version::git_rev;
         doc[UpstreamSettingsKeys::firmwareTag] = Config::Version::git_tag;
         doc[UpstreamSettingsKeys::firmwareVersion] = FIRMWARE_REVISION;
+
+        // The TFT settings are reported by every build, but do nothing on an LCD
+#ifdef BREWPI_TFT
+        doc[UpstreamSettingsKeys::displayType] = "tft";
+#else
+        doc[UpstreamSettingsKeys::displayType] = "lcd";
+#endif
 
         // Serialize the JSON document
         serializeJson(doc, payload);

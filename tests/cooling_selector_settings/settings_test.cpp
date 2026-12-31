@@ -335,25 +335,26 @@ static void verify_custom_times() {
     assert(minTimes.settings_choice == MIN_TIMES_CUSTOM);
 }
 
-// Fermentrack hears about glycol mode straight away. The rest can wait for the regular push.
-static void verify_glycol_changes_are_pushed() {
+// Fermentrack hears about changes straight away, whichever of the settings it is.
+static void verify_changes_are_pushed() {
     CommandProcessor processor;
-    assert(update(R"({"glycol":false})"));
+    assert(update(R"({"glycol":false,"invertTFT":false,"largeTFT":false})"));
     auto pushed = [] { const bool result = rest_handler.force_full_config_send; rest_handler.force_full_config_send = false; return result; };
     pushed();
-    for (const char *request : {R"({"glycol":true})", R"({"glycol":false,"largeTFT":true})"}) {
+    for (const char *request : {R"({"glycol":true})", R"({"invertTFT":true})", R"({"largeTFT":true})",
+                                R"({"glycol":false,"invertTFT":false})"}) {
         assert(update(request) && pushed());
         assert(update(request) && !pushed()); // No change
     }
     assert(!update(R"({"glycol":true,"largeTFT":1})") && !pushed());
-    assert(update(R"({"largeTFT":false})") && !pushed());
-    for (const char *request : {R"({"glycol":true})", R"({"glycol":false})"}) {
+    for (const char *request : {R"({"glycol":true})", R"({"invertTFT":true})"}) {
         piLink.incoming = request;
         processor.processExtendedSettingsJson();
         assert(pushed());
-        processor.processExtendedSettingsJson();
-        assert(!pushed());
     }
+    piLink.incoming = R"({"glycol":false,"largeTFT":1})";
+    processor.processExtendedSettingsJson();
+    assert(!pushed());
 }
 
 int main() {
@@ -364,7 +365,7 @@ int main() {
     verify_min_times_follow_controller_type();
     verify_saved_times_are_repaired();
     verify_custom_times();
-    verify_glycol_changes_are_pushed();
+    verify_changes_are_pushed();
     verify_http_leaves_drawing_to_the_loop();
     std::cout << "Cooling selector settings: defaults, persistence, partial HTTP updates, atomic rejection, Telnet, minimum times, and deferred drawing passed\n";
 }

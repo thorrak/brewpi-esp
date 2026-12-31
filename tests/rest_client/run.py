@@ -53,17 +53,22 @@ def main():
                 "void MinTimes::loadFromFilesystem()", "void MinTimes::toJson(JsonDocument &doc)"]))
         for name in ["test.cpp", "rest_client_host.h"]:
             shutil.copyfile(HERE / name, build / name)
-        binary = build / "rest-client-test"
-        subprocess.run([
+        binary, lcd_binary = build / "rest-client-test", build / "rest-client-test-lcd"
+        compile_command = [
             os.environ.get("CXX", "c++"), "-std=c++17", "-O1", "-g", "-fwrapv", "-Wall", "-Wextra",
             "-Wno-unused-parameter", "-Wno-shift-negative-value", "-Wno-vla-cxx-extension", "-fsanitize=address,undefined",
             "-fno-sanitize-recover=undefined", "-fno-sanitize=shift", "-I", str(build), "-I", str(ROOT / "src/rest"), "-I", str(json_headers),
             *[str(build / name) for name in ["EepromStructs.cpp", "TemperatureFormats.cpp", "SettingLoader.cpp",
                                              "ControlBodies.cpp", "test.cpp"]],
             str(ROOT / "src/rest/rest_send.cpp"), str(ROOT / "src/rest/rest_processing.cpp"),
-            "-o", str(binary),
-        ], check=True)
+        ]
+        # The type of display only changes what is reported about it.
+        compilers = [subprocess.Popen([*compile_command, "-DBREWPI_TFT", "-o", str(binary)]),
+                     subprocess.Popen([*compile_command, "-DBREWPI_IIC", "-o", str(lcd_binary)])]
+        if any([compiler.wait() for compiler in compilers]):
+            raise SystemExit("The tests don't compile.")
         subprocess.run([str(binary), *sys.argv[1:]], cwd=build, check=True)
+        subprocess.run([str(lcd_binary), "test_display_type_is_reported"], cwd=build, check=True)
     print("Fermentrack client regressions passed.")
 
 
