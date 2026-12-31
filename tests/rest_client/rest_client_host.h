@@ -61,7 +61,7 @@ static int wifi_resets = 0;
 static int factory_resets = 0;
 bool bp_wifi_is_connected() { return wifi_connected; }
 void bp_wifi_disconnect(bool) { wifi_resets++; }
-bool EepromManager::initializeEeprom() { factory_resets++; return true; }
+bool EepromManager::initializeEeprom() { factory_resets++; TempControl::resetSettingsToDefaults(); return true; }
 
 struct Restart {};
 void esp_restart() { throw Restart(); }

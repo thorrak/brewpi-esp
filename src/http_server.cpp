@@ -601,8 +601,9 @@ bool processExtendedSettingsJson(const JsonDocument& json, bool triggerUpstreamU
         minTimes.storeToFilesystem();
     }
 
-    // Glycol mode changes what Fermentrack shows and offers, so don't leave it waiting for the next regular push
-    if(glycolChanged) rest_handler.force_full_config_send = true;
+    // Fermentrack sends the extended settings as a whole. Don't leave it with old ones until the next regular push, or it
+    // could undo this change.
+    if(saveSettings) rest_handler.force_full_config_send = true;
     return true;
 }
 

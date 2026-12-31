@@ -300,7 +300,7 @@ bool restHandler::fetch_and_apply_config() {
             pending_acks.updated_devices = true;
         }
 
-        const bool was_glycol = extendedSettings.glycol;
+        // Before the minimum times, because a change of glycol mode resets those
         if(messages.updated_es) {
             Log.verboseln("Updating extended settings");
             load_extended_settings_from_doc(doc["config"]["es"]);
@@ -308,11 +308,9 @@ bool restHandler::fetch_and_apply_config() {
         }
 
         if(messages.updated_mt) {
-            // After a change of controller type these are for the other type, and glycol times would short cycle a compressor
-            if(extendedSettings.glycol == was_glycol) {
-                Log.verboseln("Updating minimum times");
-                load_min_times_from_doc(doc["config"]["mt"]);
-            }
+            // Fermentrack drops unsent times when it changes glycol mode, so these are always for the current mode
+            Log.verboseln("Updating minimum times");
+            load_min_times_from_doc(doc["config"]["mt"]);
             pending_acks.updated_mt = true;  // Even if they were refused, or the same ones would be fetched again
         }
     }

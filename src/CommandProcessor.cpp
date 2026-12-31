@@ -430,7 +430,6 @@ void CommandProcessor::processExtendedSettingsJson() {
   }
 
   // Process
-  const bool was_glycol = extendedSettings.glycol;
   JsonObject root = doc.as<JsonObject>();
   for (JsonPair kv : root) {
     extendedSettings.processSettingKeypair(kv);
@@ -439,9 +438,9 @@ void CommandProcessor::processExtendedSettingsJson() {
   // Save the settings
   extendedSettings.storeToFilesystem();
 
-  // Glycol mode changes what Fermentrack shows and offers, so don't leave it waiting for the next regular push
-  if (extendedSettings.glycol != was_glycol)
-    rest_handler.force_full_config_send = true;
+  // Fermentrack sends the extended settings as a whole. Don't leave it with old ones until the next regular push, or it
+  // could undo this change.
+  rest_handler.force_full_config_send = true;
 
 #ifdef BREWPI_TFT
   display.init(); // For TFTs specifically, we need to reinitialize after updating the extended settings in case invertTFT changed
