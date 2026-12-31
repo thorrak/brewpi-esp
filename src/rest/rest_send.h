@@ -159,6 +159,13 @@ private:
     bool needs_config_fetch = false;
     bool prefetch_messages_done = false;
 
+    // Fermentrack's changes are applied in this order: extended settings, minimum times, mode. The mode gets here first,
+    // so it waits for the others. '\0' if there is none.
+    char waiting_mode = '\0';
+    std::string waiting_setpoint;
+    bool mode_must_wait() const { return messages_pending_on_server || messages.updated_es || messages.updated_mt; }
+    void apply_mode(char mode, const char *setpoint);
+
     // Core operations (each does at most one HTTP call)
     bool send_full_config();
     bool register_device();

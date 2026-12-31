@@ -125,6 +125,12 @@ void restHandler::process() {
         apply_pending_messages();
     }
 
+    // The messages were read, and any extended settings and minimum times among them were applied
+    if (waiting_mode != '\0' && !mode_must_wait()) {
+        apply_mode(waiting_mode, waiting_setpoint.c_str());
+        waiting_mode = '\0';
+    }
+
     // P1: Device registration (must happen before anything else)
     if (!upstreamSettings.isRegistered() && register_attempt_due()) {
         register_device();
@@ -155,7 +161,9 @@ void restHandler::process() {
     }
 
     // P4: Acknowledge messages, processed or about to be — one HTTP PATCH per call
-    if (!ack_retry.waiting(rest_millis()) && (perform_next_action() || ack_next_pending_message())) {
+    // If a mode waits for the config, then that goes first. A restart would lose the mode, and a reset must have the last word.
+    const bool mode_needs_config = waiting_mode != '\0' && needs_config_fetch && !config_fetch_retry.waiting(rest_millis());
+    if (!mode_needs_config && !ack_retry.waiting(rest_millis()) && (perform_next_action() || ack_next_pending_message())) {
         return;
     }
 
@@ -536,57 +544,76 @@ bool restHandler::send_status() {
                 messages_pending_on_server = true;
         }
 
-        // There is no fridge constant mode in glycol mode, and setMode() would pick beer constant instead. The setpoint
-        // sent with it is meant for a fridge, so it must not be used for the beer.
-        if(extendedSettings.glycol && (doc["updated_mode"] | "")[0] == Modes::fridgeConstant) {
-            Log.warningln("Ignoring fridge constant mode, which glycol mode does not have");
-            return true;
+        const char *mode = doc["updated_mode"] | "";
+        const char *setpoint = doc["updated_setpoint"] | "";
+
+        // A change of glycol mode turns temperature control off, and decides which modes there are. So extended settings
+        // go before a new mode, and so do the minimum times that it has to run with. Off never waits. Neither does a mode
+        // without a setpoint: nobody chose it, Fermentrack only sends it to end a profile.
+        if(mode[0] != '\0' && mode[0] != Modes::off && setpoint[0] != '\0' && mode_must_wait()) {
+            waiting_mode = mode[0];
+            waiting_setpoint = setpoint;
+        } else {
+            if(mode[0] != '\0')
+                waiting_mode = '\0';  // This one replaces it
+            apply_mode(mode[0], setpoint);
         }
-
-        if(doc["updated_mode"].is<const char *>()) {
-            char updated_mode = doc["updated_mode"].as<const char *>()[0];
-
-            if (updated_mode == Modes::fridgeConstant || updated_mode == Modes::beerConstant || updated_mode == Modes::beerProfile ||
-                updated_mode == Modes::off || updated_mode == Modes::test) {
-                    // We have a new, valid mode. Update to it.
-                    if(tempControl.cs.mode != updated_mode) {
-                        Log.info("Updating to valid mode \"%c\" (0x%02X)\r\n", updated_mode, updated_mode);
-                        tempControl.setMode(updated_mode);
-                        force_status_send = true;  // Trigger a send to update the LCD
-                    }
-            } else {
-                Log.error("Invalid mode \"%c\" (0x%02X)\r\n", updated_mode, updated_mode);
-            }
-        }
-
-        // Fermentrack sends the text "None" if a profile has no setpoint, which SettingLoader ignores. It also
-        // ignores a temperature outside the limits, and logs a warning for that.
-        if(doc["updated_setpoint"].is<const char *>()) {
-            const temperature oldFridgeSetting = tempControl.cs.fridgeSetting;
-            const temperature oldBeerSetting = tempControl.cs.beerSetting;
-
-            switch(tempControl.cs.mode) {
-                case Modes::fridgeConstant:
-                    SettingLoader::setFridgeSetting(doc["updated_setpoint"].as<const char *>());
-                    break;
-                case Modes::beerConstant:
-                case Modes::beerProfile:
-                    SettingLoader::setBeerSetting(doc["updated_setpoint"].as<const char *>());
-                    Log.info("Received updated setpoint \"%s\"\r\n", doc["updated_setpoint"].as<const char *>());
-                    break;
-                default:
-                    break;
-            }
-
-            // Trigger a send to update the LCD. During a profile every reply carries the setpoint, so sending
-            // each time would push status without a pause and nothing else would get a turn.
-            if(tempControl.cs.fridgeSetting != oldFridgeSetting || tempControl.cs.beerSetting != oldBeerSetting)
-                force_status_send = true;
-        }
-
     }
 
     return true;
+}
+
+
+/**
+ * \brief Apply a mode and setpoint sent by Fermentrack
+ *
+ * @param mode - The new mode, or '\0' to keep the current one
+ * @param setpoint - The new setpoint, or an empty string to keep the current one
+ */
+void restHandler::apply_mode(char mode, const char *setpoint) {
+    // There is no fridge constant mode in glycol mode, and setMode() would pick beer constant instead. The setpoint
+    // sent with it is meant for a fridge, so it must not be used for the beer.
+    if(extendedSettings.glycol && mode == Modes::fridgeConstant) {
+        Log.warningln("Ignoring fridge constant mode, which glycol mode does not have");
+        return;
+    }
+
+    if (mode == Modes::fridgeConstant || mode == Modes::beerConstant || mode == Modes::beerProfile ||
+        mode == Modes::off || mode == Modes::test) {
+            // We have a new, valid mode. Update to it.
+            if(tempControl.cs.mode != mode) {
+                Log.info("Updating to valid mode \"%c\" (0x%02X)\r\n", mode, mode);
+                tempControl.setMode(mode);
+                force_status_send = true;  // Trigger a send to update the LCD
+            }
+    } else if (mode != '\0') {
+        Log.error("Invalid mode \"%c\" (0x%02X)\r\n", mode, mode);
+    }
+
+    // Fermentrack sends the text "None" if a profile has no setpoint, which SettingLoader ignores. It also
+    // ignores a temperature outside the limits, and logs a warning for that.
+    if(setpoint[0] != '\0') {
+        const temperature oldFridgeSetting = tempControl.cs.fridgeSetting;
+        const temperature oldBeerSetting = tempControl.cs.beerSetting;
+
+        switch(tempControl.cs.mode) {
+            case Modes::fridgeConstant:
+                SettingLoader::setFridgeSetting(setpoint);
+                break;
+            case Modes::beerConstant:
+            case Modes::beerProfile:
+                SettingLoader::setBeerSetting(setpoint);
+                Log.info("Received updated setpoint \"%s\"\r\n", setpoint);
+                break;
+            default:
+                break;
+        }
+
+        // Trigger a send to update the LCD. During a profile every reply carries the setpoint, so sending
+        // each time would push status without a pause and nothing else would get a turn.
+        if(tempControl.cs.fridgeSetting != oldFridgeSetting || tempControl.cs.beerSetting != oldBeerSetting)
+            force_status_send = true;
+    }
 }
 
 
