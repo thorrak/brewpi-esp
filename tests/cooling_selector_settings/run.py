@@ -70,6 +70,7 @@ with tempfile.TemporaryDirectory(prefix="brewpi-selector-settings-") as temp:
     for signature in [
         "MinTimes::MinTimes()",
         "void MinTimes::setDefaults()",
+        "void MinTimes::resetForControllerType(bool glycol)",
         "void MinTimes::storeToFilesystem()",
         "void MinTimes::loadFromFilesystem()",
         "void MinTimes::toJson",

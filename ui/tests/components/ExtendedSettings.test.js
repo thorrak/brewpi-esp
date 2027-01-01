@@ -105,7 +105,7 @@ describe('controller settings page', () => {
         await click(button(text('extended_settings.retry_load')));
         expect(textOf(root)).not.toContain(text('extended_settings.load_failed'));
         expect(findAll(root, 'switch')[0].props.checked).toBe(true);
-        expect(byId(root, 'min-cool-off').value).toBe(123);
+        expect(byId(root, 'min-heat-off').value).toBe(300);
         await submit(findAll(root, 'form')[0]);
         expect(sent()).toEqual([['/api/extended/', expect.objectContaining({ glycol: true, MIN_COOL_OFF_TIME: 123 })]]);
     });
@@ -137,5 +137,57 @@ describe('controller settings page', () => {
         await submit(findAll(root, 'form')[0]);
         expect(sent()[1]).toEqual(sent()[0]);
         expect(sent()[1][1]).toEqual(expect.objectContaining({ glycol: true, invertTFT: false, MIN_COOL_OFF_TIME: 123 }));
+    });
+
+    const allTimes = ['min-cool-off', 'min-heat-off', 'min-cool-on', 'min-heat-on', 'min-cool-off-fridge-constant',
+        'min-switch-time', 'cool-peak-detect-time', 'heat-peak-detect-time'];
+    const shownTimes = () => allTimes.filter(id => byId(root, id));
+    const shows = key => textOf(root).includes(text(`extended_settings.${key}`));
+    const answerWith = (glycol, choice) => {
+        answers['GET /api/extended/'] = async () => reply(200, {
+            extendedSettings: { ...stored.extendedSettings, glycol }, minTimes: { ...stored.minTimes, SETTINGS_CHOICE: choice },
+        });
+    };
+
+    it('only shows the minimum times that the cooling type uses', async () => {
+        await open();
+        expect(shownTimes()).toEqual(['min-heat-off', 'min-heat-on', 'min-switch-time']);
+        expect(shows('custom_times_warning')).toBe(false);
+        app.unmount();
+        answerWith(false, 2);
+        await open();
+        expect(shownTimes()).toEqual(allTimes);
+        expect(shows('custom_times_warning')).toBe(true);
+    });
+
+    it.each([[true, ['glycol', 'custom_times']], [false, ['defaults', 'low_delay', 'custom_times']]])(
+        'offers the sets of minimum times for glycol mode %s', async (on, sets) => {
+            answerWith(on, on ? 3 : 0);
+            await open();
+            expect(['defaults', 'low_delay', 'glycol', 'custom_times'].filter(set => shows(`set_${set}_desc`))).toEqual(sets);
+            expect(shows(on ? 'set_glycol_title' : 'set_defaults_title')).toBe(true);
+            expect(shownTimes()).toEqual([]);
+            await submit(findAll(root, 'form')[0]);
+            expect(sent()[0][1].SETTINGS_CHOICE).toBe(on ? 3 : 0);
+        });
+
+    it.each([[true, 3], [false, 0]])('leaves the minimum times to the device when glycol mode changes to %s', async (on, choice) => {
+        answerWith(!on, 2);
+        await open();
+        await click(findAll(root, 'switch')[0]);
+        expect(shownTimes()).toEqual([]);
+        expect(shows(on ? 'min_times_reset_glycol_on' : 'min_times_reset_glycol_off')).toBe(true);
+        // Changing it back brings back what was there
+        await click(findAll(root, 'switch')[0]);
+        expect(shownTimes()).not.toEqual([]);
+        await click(findAll(root, 'switch')[0]);
+
+        // Without an answer from the device, the next save must still not bring back the old ones
+        answers['GET /api/extended/'] = offline;
+        await submit(findAll(root, 'form')[0]);
+        expect(sent()[0][1].glycol).toBe(on);
+        expect(Object.keys(sent()[0][1]).filter(key => /^(MIN_|SETTINGS_|COOL_|HEAT_)/.test(key))).toEqual([]);
+        await submit(findAll(root, 'form')[0]);
+        expect(sent()[1][1]).toEqual(expect.objectContaining({ glycol: on, SETTINGS_CHOICE: choice }));
     });
 });

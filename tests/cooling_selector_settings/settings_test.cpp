@@ -170,7 +170,7 @@ static void verify_invalid_http_is_atomic() {
         R"({"glycolCoolingAlgorithm":"predictive_coast","largeTFT":1})",
         R"({"glycolCoolingAlgorithm":"predictive_coast","invertTFT":"true"})",
         R"({"glycolCoolingAlgorithm":"predictive_coast","resetScreenOnPin":[]})",
-        R"({"glycolCoolingAlgorithm":"predictive_coast","SETTINGS_CHOICE":3})",
+        R"({"glycolCoolingAlgorithm":"predictive_coast","SETTINGS_CHOICE":4})",
         R"({"glycolCoolingAlgorithm":"predictive_coast","SETTINGS_CHOICE":null})",
         R"({"glycolCoolingAlgorithm":"predictive_coast","MIN_SWITCH_TIME":-1})",
         R"({"glycolCoolingAlgorithm":"predictive_coast","MIN_SWITCH_TIME":65536})",
@@ -226,11 +226,10 @@ static void expect_times(uint16_t cool_off, uint16_t heat_off, uint16_t cool_on,
     assert(minTimes.MIN_COOL_OFF_TIME_FRIDGE_CONSTANT == fridge_off);
     assert(minTimes.MIN_SWITCH_TIME == change);
     assert(minTimes.COOL_PEAK_DETECT_TIME == cool_peak && minTimes.HEAT_PEAK_DETECT_TIME == heat_peak);
-    assert(minTimes.GLYCOL_WINDOW_PERIOD == 1000 && minTimes.GLYCOL_MIN_HEAT_ON_TIME == 10);
 }
 static void expect_compressor() { expect_times(300, 300, 180, 180, 600, 600, 1800, 900); }
 static void expect_low_delay() { expect_times(60, 300, 20, 180, 60, 600, 1800, 900); }
-static void expect_glycol() { expect_times(30, 30, 30, 30, 30, 60, 300, 300); }
+static void expect_glycol() { expect_times(300, 30, 180, 10, 600, 60, 1800, 900); }
 
 static void expect_file_matches_memory() {
     JsonDocument saved, current;
@@ -245,25 +244,36 @@ static void expect_file_matches_memory() {
 }
 
 static void verify_min_times_follow_controller_type() {
-    for (int choice : {MIN_TIMES_DEFAULT, MIN_TIMES_LOW_DELAY}) {
-        auto expect_chamber = choice == MIN_TIMES_DEFAULT ? expect_compressor : expect_low_delay;
-        const std::string select = "{\"SETTINGS_CHOICE\":" + std::to_string(choice) + "}";
-        // Saving a preset in one mode must not carry its times into the other.
-        for (bool saved_in_glycol : {true, false}) {
-            assert(update(R"({"SETTINGS_CHOICE":2})"));
-            assert(update(saved_in_glycol ? R"({"glycol":true})" : R"({"glycol":false})"));
-            assert(update(select));
-            reboot();
-            saved_in_glycol ? expect_glycol() : expect_chamber();
+    const auto expect = [](int choice) {
+        assert(minTimes.settings_choice == choice);
+        choice == MIN_TIMES_DEFAULT ? expect_compressor() : choice == MIN_TIMES_GLYCOL ? expect_glycol() : expect_low_delay();
+        expect_file_matches_memory();
+    };
+    // Whichever set was in use, a change of controller type ends with the one for the new type.
+    for (int choice : {MIN_TIMES_DEFAULT, MIN_TIMES_LOW_DELAY, MIN_TIMES_CUSTOM, MIN_TIMES_GLYCOL}) {
+        for (bool on : {true, false}) {
+            assert(update(on ? R"({"glycol":false})" : R"({"glycol":true})"));
+            assert(update("{\"SETTINGS_CHOICE\":" + std::to_string(choice) + ",\"MIN_SWITCH_TIME\":123}"));
+            assert(minTimes.settings_choice == choice);
             const unsigned writes = min_times_writes;
-            assert(update(saved_in_glycol ? R"({"glycol":false})" : R"({"glycol":true})"));
+            assert(update(on ? R"({"glycol":true})" : R"({"glycol":false})"));
             assert(min_times_writes == writes + 1);
-            expect_file_matches_memory();
             for (int restart = 0; restart < 2; ++restart) {
-                saved_in_glycol ? expect_chamber() : expect_glycol();
-                assert(minTimes.settings_choice == choice);
+                expect(on ? MIN_TIMES_GLYCOL : MIN_TIMES_DEFAULT);
                 reboot();
             }
+        }
+    }
+    // Any set can be used with either controller type after that, and stays when glycol mode is sent again.
+    for (bool on : {true, false}) {
+        const std::string glycol = std::string(R"({"glycol":)") + (on ? "true" : "false");
+        assert(update(glycol + "}"));
+        for (int choice : {MIN_TIMES_DEFAULT, MIN_TIMES_LOW_DELAY, MIN_TIMES_GLYCOL}) {
+            assert(update(glycol + ",\"SETTINGS_CHOICE\":" + std::to_string(choice) + "}"));
+            assert(update(glycol + "}"));
+            expect(choice);
+            reboot();
+            expect(choice);
         }
     }
 }
@@ -279,7 +289,7 @@ static void verify_saved_times_are_repaired() {
     expect_low_delay();
     assert(minTimes.settings_choice == MIN_TIMES_LOW_DELAY);
     // Without a usable choice the times cannot be trusted either.
-    for (const char *choice : {R"({"SETTINGS_CHOICE":3,)", R"({"SETTINGS_CHOICE":-1,)",
+    for (const char *choice : {R"({"SETTINGS_CHOICE":4,)", R"({"SETTINGS_CHOICE":-1,)",
                                R"({"SETTINGS_CHOICE":"2",)", "{"}) {
         write_saved(choice + glycol_times, MinTimes::filename);
         reboot();
@@ -295,33 +305,30 @@ static void verify_custom_times() {
     // Other settings leave them alone.
     assert(update(R"({"glycol":false,"largeTFT":true})") && update(R"({"largeTFT":false})"));
     expect_times(411, 412, 413, 414, 415, 416, 417, 418);
-    // They were chosen for one controller type, so a change of type replaces them. The settings page sends the times it
-    // loaded along with that change, which must not bring them back. Neither must Telnet.
-    const std::string custom = R"("SETTINGS_CHOICE":2,"MIN_COOL_OFF_TIME":31,"MIN_HEAT_OFF_TIME":32,"MIN_COOL_ON_TIME":33,"MIN_HEAT_ON_TIME":34,"MIN_COOL_OFF_TIME_FRIDGE_CONSTANT":35,"MIN_SWITCH_TIME":36,"COOL_PEAK_DETECT_TIME":37,"HEAT_PEAK_DETECT_TIME":38})";
-    for (bool on : {true, false, true, false}) {
-        static int change = 0;
-        const std::string glycol = std::string(R"({"glycol":)") + (on ? "true" : "false");
-        const std::string unchanged = std::string(R"({"glycol":)") + (on ? "false" : "true");
-        assert(update(unchanged + "," + custom));
-        expect_times(31, 32, 33, 34, 35, 36, 37, 38);
-        if (change++ < 2) {
-            assert(update(glycol + "," + custom));
-        } else {
-            CommandProcessor processor;
-            piLink.incoming = glycol + "}";
-            processor.processExtendedSettingsJson();
-        }
+    // They were chosen for one controller type, so a change of type replaces them. Telnet does the same.
+    for (bool on : {true, false}) {
+        assert(update(R"({"SETTINGS_CHOICE":2,"MIN_SWITCH_TIME":36})") && minTimes.MIN_SWITCH_TIME == 36);
+        CommandProcessor processor;
+        piLink.incoming = on ? R"({"glycol":true})" : R"({"glycol":false})";
+        processor.processExtendedSettingsJson();
         assert(extendedSettings.glycol == on);
         for (int restart = 0; restart < 2; ++restart) {
             on ? expect_glycol() : expect_compressor();
-            assert(minTimes.settings_choice == MIN_TIMES_DEFAULT);
+            assert(minTimes.settings_choice == (on ? MIN_TIMES_GLYCOL : MIN_TIMES_DEFAULT));
             expect_file_matches_memory();
             reboot();
         }
     }
-    // A preset chosen in the same save still counts.
-    assert(update(R"({"glycol":true,"SETTINGS_CHOICE":1})") && minTimes.settings_choice == MIN_TIMES_LOW_DELAY);
-    expect_glycol();
+    // Times sent along with a change of type are for the new type, so they are applied after it.
+    for (bool on : {true, false}) {
+        const std::string glycol = std::string(R"({"glycol":)") + (on ? "true" : "false");
+        assert(update(glycol + R"(,"SETTINGS_CHOICE":2,"MIN_COOL_OFF_TIME":31,"MIN_HEAT_OFF_TIME":32,"MIN_COOL_ON_TIME":33,"MIN_HEAT_ON_TIME":34,"MIN_COOL_OFF_TIME_FRIDGE_CONSTANT":35,"MIN_SWITCH_TIME":36,"COOL_PEAK_DETECT_TIME":37,"HEAT_PEAK_DETECT_TIME":38})"));
+        reboot();
+        expect_times(31, 32, 33, 34, 35, 36, 37, 38);
+        assert(minTimes.settings_choice == MIN_TIMES_CUSTOM);
+    }
+    assert(update(R"({"glycol":true,"SETTINGS_CHOICE":0})") && minTimes.settings_choice == MIN_TIMES_DEFAULT);
+    expect_compressor();
     assert(update(R"({"glycol":false,"SETTINGS_CHOICE":1})") && minTimes.settings_choice == MIN_TIMES_LOW_DELAY);
     expect_low_delay();
     // Missing or unusable times fall back to the normal set for the controller type.
@@ -331,7 +338,7 @@ static void verify_custom_times() {
     assert(minTimes.settings_choice == MIN_TIMES_CUSTOM);
     write_saved(R"({"glycol":true})");
     reboot();
-    expect_times(411, 30, 30, 30, 30, 60, 300, 300);
+    expect_times(411, 30, 180, 10, 600, 60, 1800, 900);
     assert(minTimes.settings_choice == MIN_TIMES_CUSTOM);
 }
 

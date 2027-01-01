@@ -8,6 +8,7 @@
  */
 struct GlycolConfig : public JSONSaveable {
     float trigger_margin; //!< Heating start margin below setpoint (display degrees)
+    uint16_t window_period; //!< Length of a heating window (seconds)
 
     GlycolConfig();
     void setDefaults();

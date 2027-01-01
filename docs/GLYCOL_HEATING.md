@@ -31,11 +31,14 @@ approximately -63.998 to +63.998. `pidMaxHeat` must be nonnegative and fit the s
 internal range after conversion from Fahrenheit when applicable. Invalid numeric
 values or types are rejected before changing live settings.
 
-The timing values are persisted in `minTimes`: `GLYCOL_WINDOW_PERIOD` defaults to
-1000 seconds and `GLYCOL_MIN_HEAT_ON_TIME` to 10 seconds. `MIN_HEAT_OFF_TIME` and
-`MIN_SWITCH_TIME` protect output transitions. The web API returns the glycol
-window settings through `GET /api/extended/`, but does not currently expose an
-update handler or UI fields for them.
+The window length is `window_period` in `glycolConfig`, along with `trigger_margin`. It
+defaults to 1000 seconds and has no API or UI field.
+
+Glycol mode uses three of the minimum times: `MIN_HEAT_ON_TIME`, `MIN_HEAT_OFF_TIME` and
+`MIN_SWITCH_TIME`. The others do nothing here, because the cooling algorithms time the
+pump and there is no peak detection. Turning glycol mode on changes all of the minimum
+times to the Glycol Defaults, and turning it off changes them to the compressor defaults. Times
+chosen after that, including any sent along with the change, are kept.
 
 ## Demand and timing
 
@@ -64,10 +67,10 @@ has elapsed after the last heating output.
 A heating window converts output to a relay ON duration:
 
 ```text
-on_time_seconds = floor(output / pidMaxHeat * GLYCOL_WINDOW_PERIOD)
+on_time_seconds = floor(output / pidMaxHeat * window_period)
 ```
 
-A positive duration is raised to `GLYCOL_MIN_HEAT_ON_TIME` when necessary, then capped
+A positive duration is raised to `MIN_HEAT_ON_TIME` when necessary, then capped
 at the window period. A duration that rounds to zero produces no pulse. Duty is
 latched at the start of each window so changing PID output cannot create several
 ON pulses inside one window. Reaching the setpoint or losing demand still turns

@@ -177,4 +177,5 @@ constexpr auto setpoint = "setPoint";
  */
 namespace GlycolKeys {
 constexpr auto trigger_margin = "trigger_margin";
+constexpr auto window_period = "window_period";
 }; // namespace GlycolKeys

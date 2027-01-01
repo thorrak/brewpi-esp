@@ -296,8 +296,7 @@ static const char* const MIN_TIMES = R"({"MIN_COOL_OFF_TIME":301,"MIN_HEAT_OFF_T
 static std::vector<int> min_times() {
     return {minTimes.settings_choice, minTimes.MIN_COOL_OFF_TIME, minTimes.MIN_HEAT_OFF_TIME, minTimes.MIN_COOL_ON_TIME,
             minTimes.MIN_HEAT_ON_TIME, minTimes.MIN_COOL_OFF_TIME_FRIDGE_CONSTANT, minTimes.MIN_SWITCH_TIME,
-            minTimes.COOL_PEAK_DETECT_TIME, minTimes.HEAT_PEAK_DETECT_TIME, minTimes.GLYCOL_WINDOW_PERIOD,
-            minTimes.GLYCOL_MIN_HEAT_ON_TIME};
+            minTimes.COOL_PEAK_DETECT_TIME, minTimes.HEAT_PEAK_DETECT_TIME};
 }
 
 static void test_min_times_are_applied_and_kept() {
@@ -307,7 +306,7 @@ static void test_min_times_are_applied_and_kept() {
     server.mt = MIN_TIMES;
     server.flags["updated_mt"] = true;
     run_for(60);
-    const std::vector<int> expected = {MIN_TIMES_CUSTOM, 301, 302, 183, 184, 605, 606, 1807, 908, before[9], before[10]};
+    const std::vector<int> expected = {MIN_TIMES_CUSTOM, 301, 302, 183, 184, 605, 606, 1807, 908};
     assert(min_times() == expected);
     assert(!server.flags["updated_mt"]);
     minTimes = MinTimes();
@@ -355,8 +354,8 @@ static void test_unchanged_min_times_keep_the_preset() {
 
 // --- Extended settings ----------------------------------------------------------
 
-static const std::vector<int> GLYCOL_TIMES = {MIN_TIMES_DEFAULT, 30, 30, 30, 30, 30, 60, 300, 300, 1000, 10};
-static const std::vector<int> COMPRESSOR_TIMES = {MIN_TIMES_DEFAULT, 300, 300, 180, 180, 600, 600, 1800, 900, 1000, 10};
+static const std::vector<int> GLYCOL_TIMES = {MIN_TIMES_GLYCOL, 300, 30, 180, 10, 600, 60, 1800, 900};
+static const std::vector<int> COMPRESSOR_TIMES = {MIN_TIMES_DEFAULT, 300, 300, 180, 180, 600, 600, 1800, 900};
 
 static bool is_push(const Request& request) {
     return request.method == "PUT" && request.url.find("/fullconfig/") != std::string::npos;
@@ -574,7 +573,7 @@ static void test_min_times_are_applied_after_a_change_of_glycol_mode() {
                 server.flags["updated_mt"] = updated;
                 run_for(60);
                 const std::vector<int> expected = updated
-                    ? std::vector<int>{MIN_TIMES_CUSTOM, 301, 302, 183, 184, 605, 606, 1807, 908, 1000, 10}
+                    ? std::vector<int>{MIN_TIMES_CUSTOM, 301, 302, 183, 184, 605, 606, 1807, 908}
                     : on ? GLYCOL_TIMES : COMPRESSOR_TIMES;
                 assert(extendedSettings.glycol == on);
                 assert(min_times() == expected);
@@ -585,6 +584,35 @@ static void test_min_times_are_applied_after_a_change_of_glycol_mode() {
                 minTimes.loadFromFilesystem(); // As after a restart
                 assert(min_times() == expected);
             }
+        }
+    }
+}
+
+// Fermentrack sends the extended settings as a whole, so glycol mode comes along when only another one was changed.
+static void test_unchanged_glycol_mode_keeps_min_times_and_mode() {
+    for (bool on : {true, false}) {
+        for (MinTimesSettingsChoice choice : {MIN_TIMES_DEFAULT, MIN_TIMES_LOW_DELAY, MIN_TIMES_CUSTOM, MIN_TIMES_GLYCOL}) {
+            Fermentrack server;
+            boot(server);
+            extendedSettings.setGlycol(on);
+            minTimes.settings_choice = choice;
+            minTimes.setDefaults();
+            if (choice == MIN_TIMES_CUSTOM) {
+                minTimes.MIN_COOL_OFF_TIME = 31;
+                minTimes.MIN_SWITCH_TIME = 77;
+            }
+            minTimes.storeToFilesystem();
+            tempControl.cs.mode = Modes::beerConstant;
+            const std::vector<int> before = min_times();
+            const bool invert = !extendedSettings.invertTFT;
+            server.es = std::string(R"({"glycol":)") + (on ? "true" : "false") + R"(,"invertTFT":)" + (invert ? "true}" : "false}");
+            server.flags["updated_es"] = true;
+            run_for(60);
+            assert(extendedSettings.invertTFT == invert && extendedSettings.glycol == on);
+            assert(min_times() == before && tempControl.cs.mode == Modes::beerConstant);
+            minTimes = MinTimes();
+            minTimes.loadFromFilesystem(); // As after a restart
+            assert(min_times() == before);
         }
     }
 }
@@ -1222,6 +1250,7 @@ int main(int argc, char** argv) {
         TEST(test_other_extended_settings_are_kept),
         TEST(test_bad_extended_settings_change_nothing),
         TEST(test_min_times_are_applied_after_a_change_of_glycol_mode),
+        TEST(test_unchanged_glycol_mode_keeps_min_times_and_mode),
         TEST(test_extended_settings_are_applied_after_a_reset),
         TEST(test_fridge_constant_does_not_reach_the_beer),
         TEST(test_mode_is_applied_after_a_change_of_glycol_mode),

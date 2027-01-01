@@ -110,7 +110,7 @@ bool shouldStopHeating(const GlycolMode::Context& ctx) {
 }
 
 uint16_t heatingOnTime(const GlycolMode::Context& ctx) {
-    uint16_t windowPeriod = ctx.minTimes.GLYCOL_WINDOW_PERIOD;
+    uint16_t windowPeriod = ctx.config.window_period;
     if (windowPeriod == 0 || ctx.cc.pidMax_heat <= 0 || ctx.runtime.heating_output <= 0) {
         return 0;
     }
@@ -118,8 +118,8 @@ uint16_t heatingOnTime(const GlycolMode::Context& ctx) {
     uint32_t onTime = ((uint32_t) ctx.runtime.heating_output * windowPeriod) /
                       (uint32_t) ctx.cc.pidMax_heat;
 
-    if (onTime > 0 && onTime < ctx.minTimes.GLYCOL_MIN_HEAT_ON_TIME) {
-        onTime = ctx.minTimes.GLYCOL_MIN_HEAT_ON_TIME;
+    if (onTime > 0 && onTime < ctx.minTimes.MIN_HEAT_ON_TIME) {
+        onTime = ctx.minTimes.MIN_HEAT_ON_TIME;
     }
     if (onTime > windowPeriod) {
         onTime = windowPeriod;
@@ -129,7 +129,7 @@ uint16_t heatingOnTime(const GlycolMode::Context& ctx) {
 
 GlycolHeatingWindowState getHeatingWindowState(GlycolMode::Context& ctx, uint32_t now) {
     GlycolHeatingWindowState windowState{};
-    windowState.period_s = ctx.minTimes.GLYCOL_WINDOW_PERIOD;
+    windowState.period_s = ctx.config.window_period;
     if (windowState.period_s == 0) {
         windowState.period_s = 1;
     }
@@ -209,7 +209,7 @@ void setHeatingWaitState(
 void setHeatingActiveState(GlycolMode::Context& ctx, uint16_t elapsedInWindowS) {
     ctx.runtime.heating_wait_reason = GLYCOL_HEATING_WAIT_NONE;
     ctx.state =
-        (elapsedInWindowS < ctx.minTimes.GLYCOL_MIN_HEAT_ON_TIME) ? HEATING_MIN_TIME : HEATING;
+        (elapsedInWindowS < ctx.minTimes.MIN_HEAT_ON_TIME) ? HEATING_MIN_TIME : HEATING;
     ctx.lastHeatTime = ticks.seconds();
     resetWaitTime(ctx);
 }

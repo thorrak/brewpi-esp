@@ -21,8 +21,16 @@ BrewPi implements a number of protections designed to prevent damage to compress
 
 
 :::{Warning}
-Low Delay mode should never be used with compressor-based cooling as it may damage your equipment. Low Delay mode is intended for other types of cooling, such as glycol, chilled water pumps, fans/ice, or peltier coolers.
+Low Delay mode should never be used with compressor-based cooling as it may damage your equipment. Low Delay mode is intended for other types of cooling, such as fans/ice or peltier coolers. To control a glycol or chilled water pump, use glycol mode instead.
 :::
+
+Glycol mode has its own defaults. Turning it on selects those, and turning it off selects the normal times. You can change them afterwards. It only uses these three, because its cooling algorithm times the pump:
+
+|                                                | **Glycol Defaults** |
+|------------------------------------------------|---------------------|
+| Minimum Heat "Off" Time                        | 30s                 |
+| Minimum Heat "On" Time                         | 10s                 |
+| Min time between switching between heat & cool | 60s                 |
 
 
 ### Rotate TFT

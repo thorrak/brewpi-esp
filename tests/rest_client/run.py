@@ -49,7 +49,8 @@ def main():
                 "void TempControl::resetSettingsToDefaults()", "void TempControl::storeConstants()",
                 "void TempControl::loadDefaultConstants()", "void TempControl::resetConstantsToDefaults()",
                 "void TempControl::initFilters()",
-                "MinTimes::MinTimes()", "void MinTimes::setDefaults()", "void MinTimes::storeToFilesystem()",
+                "MinTimes::MinTimes()", "void MinTimes::setDefaults()", "void MinTimes::resetForControllerType(bool glycol)",
+                "void MinTimes::storeToFilesystem()",
                 "void MinTimes::loadFromFilesystem()", "void MinTimes::toJson(JsonDocument &doc)"]))
         for name in ["test.cpp", "rest_client_host.h"]:
             shutil.copyfile(HERE / name, build / name)

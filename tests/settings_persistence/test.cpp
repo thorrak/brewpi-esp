@@ -21,6 +21,7 @@ MinTimes minTimes;
 // Minimum times are covered by cooling_selector_settings.
 MinTimes::MinTimes() {}
 void MinTimes::setDefaults() {}
+void MinTimes::resetForControllerType(bool) {}
 void MinTimes::storeToFilesystem() {}
 void getGuid(char* out) { out[0] = '\0'; }
 

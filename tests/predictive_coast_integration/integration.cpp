@@ -95,7 +95,8 @@ struct Fixture {
         sensor.setSlowFilterCoefficients(4);
         sensor.setSlopeFilterCoefficients(4);
         cc.tempFormat = 'F';
-        times.MIN_SWITCH_TIME = 60;
+        times.settings_choice = MIN_TIMES_GLYCOL;
+        times.setDefaults();
     }
     ControlContext context() {
         return {cc, cs, cv, times, &sensor, &glycol_sensor,
@@ -589,7 +590,8 @@ int main() {
         Fixture a, b;
         JsonDocument config;
         a.config.toJson(config);
-        assert(config.size() == 1);
+        assert(config.size() == 2);
+        assert(config["window_period"] == 1000);
         assert(config["trigger_margin"].as<float>() == 0.1f);
         b.config.trigger_margin = 0.5f;
         for (auto* f : {&a, &b}) {

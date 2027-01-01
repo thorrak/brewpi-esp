@@ -447,7 +447,7 @@ bool processExtendedSettingsJson(const JsonDocument& json, bool triggerUpstreamU
     }
     const JsonVariantConst choice = json[MinTimesKeys::SETTINGS_CHOICE];
     if (!choice.isUnbound() &&
-        (!choice.is<uint8_t>() || choice.as<uint8_t>() > MIN_TIMES_CUSTOM)) return false;
+        (!choice.is<uint8_t>() || choice.as<uint8_t>() > MIN_TIMES_GLYCOL)) return false;
     const char *timeKeys[] = {
         MinTimesKeys::MIN_COOL_OFF_TIME, MinTimesKeys::MIN_HEAT_OFF_TIME,
         MinTimesKeys::MIN_COOL_ON_TIME, MinTimesKeys::MIN_HEAT_ON_TIME,
@@ -471,11 +471,9 @@ bool processExtendedSettingsJson(const JsonDocument& json, bool triggerUpstreamU
     }
 
     // Glycol Mode
-    bool glycolChanged = false;
     if(json[ExtendedSettingsKeys::glycol].is<bool>()) {
         if(extendedSettings.glycol != json[ExtendedSettingsKeys::glycol].as<bool>()) {
             extendedSettings.setGlycol(json[ExtendedSettingsKeys::glycol].as<bool>());
-            glycolChanged = true;
             saveSettings = true;
         }
     }
@@ -522,12 +520,13 @@ bool processExtendedSettingsJson(const JsonDocument& json, bool triggerUpstreamU
     }
 #endif
 
-    // SETTINGS_CHOICE
-    // The settings page sends every minimum time it loaded with each save. If glycol mode changed as well, a custom set
-    // is still the one for the other controller type, and would undo what setGlycol() did.
-    const bool outdatedTimes = glycolChanged && json[MinTimesKeys::SETTINGS_CHOICE].as<uint8_t>() == MIN_TIMES_CUSTOM;
-    if(json[MinTimesKeys::SETTINGS_CHOICE].is<uint8_t>() && !outdatedTimes) {
-        if(minTimes.settings_choice != json[MinTimesKeys::SETTINGS_CHOICE].as<uint8_t>() && json[MinTimesKeys::SETTINGS_CHOICE].as<uint8_t>() <= MIN_TIMES_CUSTOM) {
+    // Min Times SETTINGS_CHOICE
+    // This needs to be done after we change glycol mode, as extendedSettings.setGlycol will reset the minimum times if the Glycol
+    // mode changes. In Fermentrack 2, a user can toggle Glycol mode (which - in Fermentrack - will also reset _its_ minimum times)
+    // and then immediately change the minimum times to something custom before the glycol flag syncs with the controller. Processing
+    // this second allows them to actually take effect.
+    if(json[MinTimesKeys::SETTINGS_CHOICE].is<uint8_t>()) {
+        if(minTimes.settings_choice != json[MinTimesKeys::SETTINGS_CHOICE].as<uint8_t>() && json[MinTimesKeys::SETTINGS_CHOICE].as<uint8_t>() <= MIN_TIMES_GLYCOL) {
             minTimes.settings_choice = (MinTimesSettingsChoice) json[MinTimesKeys::SETTINGS_CHOICE].as<uint8_t>();
             saveMinTimes = true;
         }

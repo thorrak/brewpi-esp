@@ -849,57 +849,58 @@ MinTimes::MinTimes() {
 }
 
 void MinTimes::setDefaults() {
-    // Glycol mode has different timing requirements than compressor mode
-    // Glycol systems can respond faster and don't need compressor protection delays
-    if(extendedSettings.glycol && settings_choice != MIN_TIMES_CUSTOM) {
-        // Glycol Mode - Time-proportional control with 1000s window
-        MIN_COOL_OFF_TIME = 30;
-        MIN_HEAT_OFF_TIME = 30;
-        MIN_COOL_ON_TIME = 30;
-        MIN_HEAT_ON_TIME = 30;
-
-        MIN_COOL_OFF_TIME_FRIDGE_CONSTANT = 30;
-        MIN_SWITCH_TIME = 60;
-        COOL_PEAK_DETECT_TIME = 300;
-        HEAT_PEAK_DETECT_TIME = 300;
-
-        // Time-proportional control settings
-        GLYCOL_WINDOW_PERIOD = 1000;
-        GLYCOL_MIN_HEAT_ON_TIME = 10;
-    } else if(settings_choice == MIN_TIMES_DEFAULT) {
-		// Compressor Mode - Normal Delay
+	if(settings_choice == MIN_TIMES_DEFAULT) {
+		// Compressor - Normal Delay
 		MIN_COOL_OFF_TIME = 300;
 		MIN_HEAT_OFF_TIME = 300;
 		MIN_COOL_ON_TIME = 180;
 		MIN_HEAT_ON_TIME = 180;
 
-		MIN_COOL_OFF_TIME_FRIDGE_CONSTANT= 600;
+		MIN_COOL_OFF_TIME_FRIDGE_CONSTANT = 600;
 		MIN_SWITCH_TIME = 600;
 		COOL_PEAK_DETECT_TIME = 1800;
 		HEAT_PEAK_DETECT_TIME = 900;
-
-        GLYCOL_WINDOW_PERIOD = 1000;
-        GLYCOL_MIN_HEAT_ON_TIME = 10;
 	} else if(settings_choice == MIN_TIMES_LOW_DELAY) {
-		// Compressor Mode - Low Delay
+		// Non-glycol "Low Delay" mode
 		MIN_COOL_OFF_TIME = 60;
 		MIN_HEAT_OFF_TIME = 300;
 		MIN_COOL_ON_TIME = 20;
 		MIN_HEAT_ON_TIME = 180;
 
-		MIN_COOL_OFF_TIME_FRIDGE_CONSTANT= 60;
+		MIN_COOL_OFF_TIME_FRIDGE_CONSTANT = 60;
 		MIN_SWITCH_TIME = 600;
 		COOL_PEAK_DETECT_TIME = 1800;
 		HEAT_PEAK_DETECT_TIME = 900;
+	} else if(settings_choice == MIN_TIMES_GLYCOL) {
+		// Glycol mode
+		MIN_HEAT_OFF_TIME = 30;
+		MIN_HEAT_ON_TIME = 10;
+		MIN_SWITCH_TIME = 60;
 
-        GLYCOL_WINDOW_PERIOD = 1000;
-        GLYCOL_MIN_HEAT_ON_TIME = 10;
+		// Not used in glycol mode, so these are the same as for a compressor
+		MIN_COOL_OFF_TIME = 300;
+		MIN_COOL_ON_TIME = 180;
+		MIN_COOL_OFF_TIME_FRIDGE_CONSTANT = 600;
+		COOL_PEAK_DETECT_TIME = 1800;
+		HEAT_PEAK_DETECT_TIME = 900;
 	} else {
 		// Custom Delay -- Effectively a noop, as the defaults are set when the json gets loaded
 	}
 }
 
+/**
+ * \brief Go back to the normal set for a controller type
+ *
+ * \param glycol - Whether the controller is in glycol mode
+ */
+void MinTimes::resetForControllerType(bool glycol) {
+	settings_choice = glycol ? MIN_TIMES_GLYCOL : MIN_TIMES_DEFAULT;
+	setDefaults();
+}
+
 uint16_t TempControl::getMinCoolOnTime() {
+	// In glycol mode the cooling algorithm has its own minimum
+	if(extendedSettings.glycol) return (uint16_t) std::ceil(glycolRuntime.cooling.minOnSeconds());
 	return minTimes.MIN_COOL_ON_TIME;
 }
 
@@ -924,14 +925,13 @@ void MinTimes::loadFromFilesystem() {
     json_doc = readJsonFromFile(MinTimes::filename);
 
     // Start from the normal set for the current controller type. A custom set falls back to it for any missing times.
-    settings_choice = MIN_TIMES_DEFAULT;
-    setDefaults();
+    resetForControllerType(extendedSettings.glycol);
 
     const JsonVariantConst choice = json_doc[MinTimesKeys::SETTINGS_CHOICE];
-    if(choice.is<uint8_t>() && choice.as<uint8_t>() <= MIN_TIMES_CUSTOM) settings_choice = (MinTimesSettingsChoice) choice.as<uint8_t>();
+    if(choice.is<uint8_t>() && choice.as<uint8_t>() <= MIN_TIMES_GLYCOL) settings_choice = (MinTimesSettingsChoice) choice.as<uint8_t>();
 
     if(settings_choice != MIN_TIMES_CUSTOM) {
-        // Ignore the times in the file. They may have been saved for the other controller type, and glycol times would short cycle a compressor.
+        // Ignore the times in the file, so that a set always has the times this firmware gives it
         setDefaults();
         return;
     }
@@ -946,10 +946,6 @@ void MinTimes::loadFromFilesystem() {
 	if(json_doc[MinTimesKeys::MIN_SWITCH_TIME].is<uint16_t>()) MIN_SWITCH_TIME = json_doc[MinTimesKeys::MIN_SWITCH_TIME];
 	if(json_doc[MinTimesKeys::COOL_PEAK_DETECT_TIME].is<uint16_t>()) COOL_PEAK_DETECT_TIME = json_doc[MinTimesKeys::COOL_PEAK_DETECT_TIME];
 	if(json_doc[MinTimesKeys::HEAT_PEAK_DETECT_TIME].is<uint16_t>()) HEAT_PEAK_DETECT_TIME = json_doc[MinTimesKeys::HEAT_PEAK_DETECT_TIME];
-
-    // Glycol mode time-proportional control settings
-    if(json_doc[MinTimesKeys::GLYCOL_WINDOW_PERIOD].is<uint16_t>()) GLYCOL_WINDOW_PERIOD = json_doc[MinTimesKeys::GLYCOL_WINDOW_PERIOD];
-    if(json_doc[MinTimesKeys::GLYCOL_MIN_HEAT_ON_TIME].is<uint16_t>()) GLYCOL_MIN_HEAT_ON_TIME = json_doc[MinTimesKeys::GLYCOL_MIN_HEAT_ON_TIME];
 }
 
 
@@ -970,10 +966,6 @@ void MinTimes::toJson(JsonDocument &doc) {
 	doc[MinTimesKeys::MIN_SWITCH_TIME] = MIN_SWITCH_TIME;
 	doc[MinTimesKeys::COOL_PEAK_DETECT_TIME] = COOL_PEAK_DETECT_TIME;
 	doc[MinTimesKeys::HEAT_PEAK_DETECT_TIME] = HEAT_PEAK_DETECT_TIME;
-
-    // Glycol mode time-proportional control settings
-    doc[MinTimesKeys::GLYCOL_WINDOW_PERIOD] = GLYCOL_WINDOW_PERIOD;
-    doc[MinTimesKeys::GLYCOL_MIN_HEAT_ON_TIME] = GLYCOL_MIN_HEAT_ON_TIME;
 }
 
 // ============================================================================

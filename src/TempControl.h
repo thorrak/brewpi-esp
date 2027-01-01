@@ -135,11 +135,17 @@ struct ControlVariables{
 };
 
 enum MinTimesSettingsChoice {
-	MIN_TIMES_DEFAULT,			// 0
-    MIN_TIMES_LOW_DELAY,		// 1
-	MIN_TIMES_CUSTOM			// 2
+	MIN_TIMES_DEFAULT,			// 0 - For a compressor
+    MIN_TIMES_LOW_DELAY,		// 1 - For cooling without a compressor, outside of glycol mode
+	MIN_TIMES_CUSTOM,			// 2
+	MIN_TIMES_GLYCOL			// 3 - For glycol mode
 };
 
+/**
+ * \brief Minimum times for the heating and cooling outputs
+ *
+ * Glycol mode only uses MIN_HEAT_OFF_TIME, MIN_HEAT_ON_TIME and MIN_SWITCH_TIME. Its cooling algorithms time the pump.
+ */
 class MinTimes : public JSONSaveable {
 public:
 
@@ -149,7 +155,7 @@ public:
     uint16_t MIN_COOL_OFF_TIME;  //! Minimum cooler off time, in seconds. To prevent short cycling the compressor
     uint16_t MIN_HEAT_OFF_TIME;  //! Minimum heater off time, in seconds. To heat in cycles, not lots of short bursts
     uint16_t MIN_COOL_ON_TIME;  //! Minimum on time for the cooler.
-    uint16_t MIN_HEAT_ON_TIME;  //! Minimum on time for the heater.
+    uint16_t MIN_HEAT_ON_TIME;  //! Minimum on time for the heater. In glycol mode, the shortest pulse that is planned.
 
 /**
  * Minimum cooler off time, in seconds.  Used when the controller is in Fridge Constant mode.
@@ -160,14 +166,11 @@ public:
     uint16_t COOL_PEAK_DETECT_TIME;  //! Time allowed for cooling peak detection
     uint16_t HEAT_PEAK_DETECT_TIME;  //! Time allowed for heating peak detection
 
-    // Glycol mode time-proportional control settings
-    uint16_t GLYCOL_WINDOW_PERIOD;  //! Window period for time-proportional control in seconds (default: 1000s)
-    uint16_t GLYCOL_MIN_HEAT_ON_TIME;    //! Minimum heating duty slice; cooling uses the selected cooling configuration (2s)
-
 	void toJson(JsonDocument &doc);
     void storeToFilesystem();
     void loadFromFilesystem();
     void setDefaults();
+    void resetForControllerType(bool glycol);
 
     /**
      * \brief Filename used when reading/writing data to flash
@@ -190,8 +193,6 @@ namespace MinTimesKeys {
 	constexpr auto MIN_SWITCH_TIME = "MIN_SWITCH_TIME";
 	constexpr auto COOL_PEAK_DETECT_TIME = "COOL_PEAK_DETECT_TIME";
 	constexpr auto HEAT_PEAK_DETECT_TIME = "HEAT_PEAK_DETECT_TIME";
-	constexpr auto GLYCOL_WINDOW_PERIOD = "GLYCOL_WINDOW_PERIOD";
-	constexpr auto GLYCOL_MIN_HEAT_ON_TIME = "GLYCOL_MIN_HEAT_ON_TIME";
 };
 
 // struct ControlConstants was moved to EepromStructs.h

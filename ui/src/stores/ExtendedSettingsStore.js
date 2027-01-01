@@ -121,15 +121,19 @@ export const useExtendedSettingsStore = defineStore("ExtendedSettingsStore", () 
                 largeTFT.value = settings.largeTFT;
                 invertTFT.value = settings.invertTFT;
                 resetScreenOnPin.value = settings.resetScreenOnPin;
-                SETTINGS_CHOICE.value = settings.SETTINGS_CHOICE;
-                MIN_COOL_OFF_TIME.value = settings.MIN_COOL_OFF_TIME;
-                MIN_HEAT_OFF_TIME.value = settings.MIN_HEAT_OFF_TIME;
-                MIN_COOL_ON_TIME.value = settings.MIN_COOL_ON_TIME;
-                MIN_HEAT_ON_TIME.value = settings.MIN_HEAT_ON_TIME;
-                MIN_COOL_OFF_TIME_FRIDGE_CONSTANT.value = settings.MIN_COOL_OFF_TIME_FRIDGE_CONSTANT;
-                MIN_SWITCH_TIME.value = settings.MIN_SWITCH_TIME;
-                COOL_PEAK_DETECT_TIME.value = settings.COOL_PEAK_DETECT_TIME;
-                HEAT_PEAK_DETECT_TIME.value = settings.HEAT_PEAK_DETECT_TIME;
+                if (settings.SETTINGS_CHOICE === undefined) {  // Left out of a change of glycol mode, which resets them
+                    SETTINGS_CHOICE.value = settings.glycol ? 3 : 0;
+                } else {
+                    SETTINGS_CHOICE.value = settings.SETTINGS_CHOICE;
+                    MIN_COOL_OFF_TIME.value = settings.MIN_COOL_OFF_TIME;
+                    MIN_HEAT_OFF_TIME.value = settings.MIN_HEAT_OFF_TIME;
+                    MIN_COOL_ON_TIME.value = settings.MIN_COOL_ON_TIME;
+                    MIN_HEAT_ON_TIME.value = settings.MIN_HEAT_ON_TIME;
+                    MIN_COOL_OFF_TIME_FRIDGE_CONSTANT.value = settings.MIN_COOL_OFF_TIME_FRIDGE_CONSTANT;
+                    MIN_SWITCH_TIME.value = settings.MIN_SWITCH_TIME;
+                    COOL_PEAK_DETECT_TIME.value = settings.COOL_PEAK_DETECT_TIME;
+                    HEAT_PEAK_DETECT_TIME.value = settings.HEAT_PEAK_DETECT_TIME;
+                }
                 extendedSettingsUpdateError.value = false;
                 return true;
             } else {

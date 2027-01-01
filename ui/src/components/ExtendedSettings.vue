@@ -101,7 +101,11 @@
                   <p class="mt-1 text-sm text-gray-500">{{ $t("extended_settings.min_times_desc") }}</p>
                 </div>
 
-                <Listbox as="div" v-model="selectedSettingSet">
+                <p v-if="glycolModeChanged" class="mt-2 text-sm text-gray-700">
+                  {{ glycol ? $t("extended_settings.min_times_reset_glycol_on") : $t("extended_settings.min_times_reset_glycol_off") }}
+                </p>
+
+                <Listbox v-else as="div" v-model="selectedSettingSet">
                   <ListboxLabel class="sr-only">{{ $t("extended_settings.min_times_set") }}</ListboxLabel>
                   <div class="relative">
                     <div class="inline-flex divide-x divide-indigo-700 rounded-md shadow-sm">
@@ -117,7 +121,7 @@
 
                     <transition leave-active-class="transition ease-in duration-100" leave-from-class="opacity-100" leave-to-class="opacity-0">
                       <ListboxOptions class="absolute z-10 mt-2 w-72 origin-top-right divide-y divide-gray-200 overflow-hidden rounded-md bg-white shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none">
-                        <ListboxOption as="template" v-for="option in minimumTimesSets" :key="option.title" :value="option" v-slot="{ active, selected }">
+                        <ListboxOption as="template" v-for="option in offeredTimesSets" :key="option.title" :value="option" v-slot="{ active, selected }">
                           <li :class="[active ? 'bg-indigo-600 text-white' : 'text-gray-900', 'cursor-default select-none p-4 text-sm']">
                             <div class="flex flex-col">
                               <div class="flex justify-between">
@@ -136,7 +140,7 @@
                   </div>
                 </Listbox>
 
-                <div class="rounded-md bg-yellow-50 p-4" v-if="selectedSettingSet.value === 1">
+                <div class="rounded-md bg-yellow-50 p-4" v-if="!glycolModeChanged && !glycol && selectedSettingSet.value === 1">
                   <div class="flex">
                     <div class="flex-shrink-0">
                       <ExclamationTriangleIcon class="h-5 w-5 text-yellow-400" aria-hidden="true" />
@@ -149,7 +153,7 @@
                     </div>
                   </div>
                 </div>
-                <div class="rounded-md bg-yellow-50 p-4" v-else-if="selectedSettingSet.value === 2">
+                <div class="rounded-md bg-yellow-50 p-4" v-else-if="!glycolModeChanged && !glycol && selectedSettingSet.value === 2">
                   <div class="flex">
                     <div class="flex-shrink-0">
                       <ExclamationTriangleIcon class="h-5 w-5 text-yellow-400" aria-hidden="true" />
@@ -167,9 +171,10 @@
               </div>
             </div>
 
-            <div v-if="settingsLoaded && selectedSettingSet.value === 2">
+            <!-- Glycol mode times the pump and doesn't detect peaks, so most of these do nothing there -->
+            <div v-if="settingsLoaded && !glycolModeChanged && selectedSettingSet.value === 2">
               <!-- MIN_COOL_OFF_TIME -->
-              <div class="mb-3">
+              <div v-if="!glycol" class="mb-3">
                 <label for="min-cool-off" class="block text-sm font-medium leading-6 text-gray-900">{{ $t("extended_settings.min_cool_off_time") }}</label>
                 <div class="mt-2">
                   <input type="number" name="min-cool-off" id="min-cool-off" class="block w-full rounded-md border-0 py-1.5 text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 placeholder:text-gray-400 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm sm:leading-6"
@@ -189,7 +194,7 @@
               </div>
 
               <!-- MIN_COOL_ON_TIME -->
-              <div class="mb-3">
+              <div v-if="!glycol" class="mb-3">
                 <label for="min-cool-on" class="block text-sm font-medium leading-6 text-gray-900">{{ $t("extended_settings.min_cool_on_time") }}</label>
                 <div class="mt-2">
                   <input type="number" name="min-cool-on" id="min-cool-on" class="block w-full rounded-md border-0 py-1.5 text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 placeholder:text-gray-400 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm sm:leading-6"
@@ -209,7 +214,7 @@
               </div>
 
               <!-- MIN_COOL_OFF_TIME_FRIDGE_CONSTANT -->
-              <div class="mb-3">
+              <div v-if="!glycol" class="mb-3">
                 <label for="min-cool-off-fridge-constant" class="block text-sm font-medium leading-6 text-gray-900">{{ $t("extended_settings.min_cool_off_time_fridge_constant") }}</label>
                 <div class="mt-2">
                   <input type="number" name="min-cool-off-fridge-constant" id="min-cool-off-fridge-constant" class="block w-full rounded-md border-0 py-1.5 text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 placeholder:text-gray-400 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm sm:leading-6"
@@ -229,7 +234,7 @@
               </div>
 
               <!-- COOL_PEAK_DETECT_TIME -->
-              <div class="mb-3">
+              <div v-if="!glycol" class="mb-3">
                 <label for="cool-peak-detect-time" class="block text-sm font-medium leading-6 text-gray-900">{{ $t("extended_settings.cool_peak_detect_time") }}</label>
                 <div class="mt-2">
                   <input type="number" name="cool-peak-detect-time" id="cool-peak-detect-time" class="block w-full rounded-md border-0 py-1.5 text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 placeholder:text-gray-400 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm sm:leading-6"
@@ -239,7 +244,7 @@
               </div>
 
               <!-- HEAT_PEAK_DETECT_TIME -->
-              <div class="mb-3">
+              <div v-if="!glycol" class="mb-3">
                 <label for="heat-peak-detect-time" class="block text-sm font-medium leading-6 text-gray-900">{{ $t("extended_settings.heat_peak_detect_time") }}</label>
                 <div class="mt-2">
                   <input type="number" name="heat-peak-detect-time" id="heat-peak-detect-time" class="block w-full rounded-md border-0 py-1.5 text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 placeholder:text-gray-400 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm sm:leading-6"
@@ -286,7 +291,7 @@ import { useExtendedSettingsStore } from "@/stores/ExtendedSettingsStore";
 import { Switch, SwitchGroup, SwitchLabel, Listbox, ListboxButton, ListboxLabel, ListboxOption, ListboxOptions } from "@headlessui/vue";
 import { CheckIcon, ChevronDownIcon, ExclamationTriangleIcon } from '@heroicons/vue/20/solid'
 import { i18n } from "@/i18n";
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useLoading } from "vue-loading-overlay";
 import { useControlConstantsStore } from "@/stores/ControlConstantsStore";
 import TempUnitsChangeModal from "@/components/dashboard/TempUnitsChangeModal.vue";
@@ -294,6 +299,7 @@ import TempUnitsChangeModal from "@/components/dashboard/TempUnitsChangeModal.vu
 const minimumTimesSets = [
   { title: i18n.global.t('extended_settings.set_defaults_title'), description: i18n.global.t('extended_settings.set_defaults_desc'), value: 0 },
   { title: i18n.global.t('extended_settings.set_low_delay_title'), description: i18n.global.t('extended_settings.set_low_delay_desc'), value: 1 },
+  { title: i18n.global.t('extended_settings.set_glycol_title'), description: i18n.global.t('extended_settings.set_glycol_desc'), value: 3 },
   { title: i18n.global.t('extended_settings.set_custom_times_title'), description: i18n.global.t('extended_settings.set_custom_times_desc'), value: 2 },
 ]
 
@@ -323,6 +329,12 @@ let HEAT_PEAK_DETECT_TIME = ref(0);
 let selectedSettingSet = ref(minimumTimesSets[0]);
 
 let tempUnits = ref("");
+
+// The device resets the minimum times along with this, so they can't be chosen until it is saved
+const glycolModeChanged = computed(() => settingsLoaded.value && glycol.value !== ExtendedSettingsStore.glycol);
+
+// Each cooling type has its own defaults
+const offeredTimesSets = computed(() => minimumTimesSets.filter(set => set.value === 2 || (set.value === 3) === glycol.value));
 
 onMounted(() => {
   // Retrieve initial data
@@ -356,20 +368,22 @@ async function submitForm() {
       largeTFT: largeTFT.value,
       invertTFT: invertTFT.value,
       resetScreenOnPin: resetScreenOnPin.value,
-      SETTINGS_CHOICE: selectedSettingSet.value.value,
-      MIN_COOL_OFF_TIME: MIN_COOL_OFF_TIME.value,
-      MIN_HEAT_OFF_TIME: MIN_HEAT_OFF_TIME.value,
-      MIN_COOL_ON_TIME: MIN_COOL_ON_TIME.value,
-      MIN_HEAT_ON_TIME: MIN_HEAT_ON_TIME.value,
-      MIN_COOL_OFF_TIME_FRIDGE_CONSTANT: MIN_COOL_OFF_TIME_FRIDGE_CONSTANT.value,
-      MIN_SWITCH_TIME: MIN_SWITCH_TIME.value,
-      COOL_PEAK_DETECT_TIME: COOL_PEAK_DETECT_TIME.value,
-      HEAT_PEAK_DETECT_TIME: HEAT_PEAK_DETECT_TIME.value,
+      ...(glycolModeChanged.value ? {} : {
+        SETTINGS_CHOICE: selectedSettingSet.value.value,
+        MIN_COOL_OFF_TIME: MIN_COOL_OFF_TIME.value,
+        MIN_HEAT_OFF_TIME: MIN_HEAT_OFF_TIME.value,
+        MIN_COOL_ON_TIME: MIN_COOL_ON_TIME.value,
+        MIN_HEAT_ON_TIME: MIN_HEAT_ON_TIME.value,
+        MIN_COOL_OFF_TIME_FRIDGE_CONSTANT: MIN_COOL_OFF_TIME_FRIDGE_CONSTANT.value,
+        MIN_SWITCH_TIME: MIN_SWITCH_TIME.value,
+        COOL_PEAK_DETECT_TIME: COOL_PEAK_DETECT_TIME.value,
+        HEAT_PEAK_DETECT_TIME: HEAT_PEAK_DETECT_TIME.value,
+      }),
       glycolCoolingAlgorithm: ExtendedSettingsStore.hasGlycolCoolingAlgorithm ? glycolCoolingAlgorithm.value : undefined,
     });
     if (settingsSaved.value) {
       await ExtendedSettingsStore.getExtendedSettings();
-      if (!ExtendedSettingsStore.extendedSettingsError) updateCachedSettings();
+      updateCachedSettings();  // If that failed, the store still has what was saved
     }
   } finally {
     saving.value = false;
@@ -393,7 +407,7 @@ function updateCachedSettings() {
   MIN_SWITCH_TIME.value = ExtendedSettingsStore.MIN_SWITCH_TIME;
   COOL_PEAK_DETECT_TIME.value = ExtendedSettingsStore.COOL_PEAK_DETECT_TIME;
   HEAT_PEAK_DETECT_TIME.value = ExtendedSettingsStore.HEAT_PEAK_DETECT_TIME;
-  selectedSettingSet.value = minimumTimesSets[ExtendedSettingsStore.SETTINGS_CHOICE];
+  selectedSettingSet.value = minimumTimesSets.find(set => set.value === ExtendedSettingsStore.SETTINGS_CHOICE);
 }
 
 </script>

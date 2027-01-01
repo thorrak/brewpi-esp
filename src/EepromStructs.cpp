@@ -496,11 +496,10 @@ void ExtendedSettings::setGlycol(bool setting) {
         extern TempControl tempControl;
         tempControl.setMode(Modes::off, true);
 
-        // Custom times were chosen for the other controller type, and glycol times would short cycle a compressor
-        if (minTimes.settings_choice == MIN_TIMES_CUSTOM) minTimes.settings_choice = MIN_TIMES_DEFAULT;
+        // The times in use were for the other controller type, and glycol times would short cycle a compressor
+        minTimes.resetForControllerType(setting);
     }
     glycol = setting;
-    minTimes.setDefaults();
     storeToFilesystem();
     if (changed) minTimes.storeToFilesystem();
 }
