@@ -148,6 +148,7 @@ private:
     RetryBackoff message_fetch_retry;
     RetryBackoff ack_retry;
     RetryBackoff config_fetch_retry;
+    RetryBackoff full_config_send_retry;
     // No reply at all. An attempt then stops temperature control until it times out, so everything but the status push waits.
     RetryBackoff server_retry;
     bool server_replied = true;  // Whether the last request got a reply, even a bad one

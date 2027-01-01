@@ -175,14 +175,19 @@ void restHandler::process() {
 
     // P6: Full config send (fetch messages first on one call, send on the next)
     // Not while an update may be waiting on the server, because this overwrites it with the values in use here.
-    if (full_config_send_due() && !messages_pending_on_server && !needs_config_fetch) {
+    if (full_config_send_due() && !full_config_send_retry.waiting(rest_millis()) && !messages_pending_on_server && !needs_config_fetch) {
         if (!prefetch_messages_done) {
             record_attempt(message_fetch_retry, get_messages(true));
             prefetch_messages_done = true;
             return;
         }
-        send_full_config();
-        record_reply();
+        const bool has_changes = force_full_config_send;
+        const bool sent = send_full_config();
+        // Until a change arrives, Fermentrack could send back the old settings. A regular push can wait for the next one,
+        // since trying again during an outage takes time away from temperature control.
+        if (!sent && has_changes)
+            force_full_config_send = true;
+        record_attempt(full_config_send_retry, sent);
         prefetch_messages_done = false;
         return;
     }
@@ -321,7 +326,7 @@ bool restHandler::send_full_config() {
     std::string payload;
 
     last_full_config_send_ms = rest_millis();
-    force_full_config_send = false;
+    force_full_config_send = false;  // Before reading the settings, so that a change made while sending is sent as well
 
     if(!upstreamSettings.isRegistered())
         return false;
@@ -374,8 +379,7 @@ bool restHandler::send_full_config() {
         serializeJson(doc, payload);
     }
     
-    send_json_str(payload, url, httpMethod::HTTP_PUT);
-    return true;
+    return send_json_str(payload, url, httpMethod::HTTP_PUT) == sendResult::success;
 }
 
 bool restHandler::configured_for_fermentrack_rest() {

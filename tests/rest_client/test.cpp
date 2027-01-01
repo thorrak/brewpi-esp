@@ -358,9 +358,13 @@ static void test_unchanged_min_times_keep_the_preset() {
 static const std::vector<int> GLYCOL_TIMES = {MIN_TIMES_DEFAULT, 30, 30, 30, 30, 30, 60, 300, 300, 1000, 10};
 static const std::vector<int> COMPRESSOR_TIMES = {MIN_TIMES_DEFAULT, 300, 300, 180, 180, 600, 600, 1800, 900, 1000, 10};
 
+static bool is_push(const Request& request) {
+    return request.method == "PUT" && request.url.find("/fullconfig/") != std::string::npos;
+}
+
 static JsonDocument last_push() {
     for (auto request = requests.rbegin(); request != requests.rend(); ++request)
-        if (request->method == "PUT" && request->url.find("/fullconfig/") != std::string::npos) {
+        if (is_push(*request)) {
             JsonDocument doc;
             assert(!deserializeJson(doc, request->body));
             return doc;
@@ -403,6 +407,101 @@ static void test_glycol_mode_is_applied_and_reported() {
         assert(count("GET", "/fullconfig/") == 1 && count("PATCH", "/messages/") == 1);
         assert(tempControl.cs.mode == Modes::beerConstant);
     }
+}
+
+// Until a change made here is pushed, Fermentrack has the old settings and could send those back.
+static void test_failed_push_is_sent_again() {
+    for (bool answered : {true, false}) {
+        Fermentrack server;
+        boot(server);
+        run_for(40); // Past the push that follows a restart
+        bool failing = true;
+        respond = [&](const Request& request) {
+            if (!failing || !is_push(request)) return server(request);
+            Reply reply;
+            reply.status = 500;
+            reply.answered = answered;
+            return reply;
+        };
+        extendedSettings.setGlycol(true);
+        rest_handler.force_full_config_send = true; // As the web interface does
+        requests.clear();
+        run_for(600);
+        assert(count("PUT", "/fullconfig/") >= 10);
+        assert(count("PUT", "/fullconfig/") <= 40);
+        assert(count("PUT", "/status/") >= 20);
+
+        failing = false;
+        requests.clear();
+        run_for(35);
+        assert(count("PUT", "/fullconfig/") == 1);
+        assert(last_push()["es"]["glycol"] == true);
+        run_for(240);
+        assert(count("PUT", "/fullconfig/") == 1); // Back to every 5 minutes
+    }
+}
+
+// It has nothing new, and during an outage every try takes time away from temperature control.
+static void test_failed_regular_push_waits_for_the_next() {
+    Fermentrack server;
+    boot(server);
+    run_for(40);
+    respond = [&](const Request& request) {
+        if (!is_push(request)) return server(request);
+        Reply reply;
+        reply.answered = false;
+        return reply;
+    };
+    requests.clear();
+    run_for(1200);
+    assert(count("PUT", "/fullconfig/") >= 3);
+    assert(count("PUT", "/fullconfig/") <= 4);
+}
+
+// The settings were already read for the push that is under way, so that one doesn't have the change.
+static void test_change_during_a_push_is_pushed_too() {
+    Fermentrack server;
+    boot(server);
+    run_for(40);
+    int pushes = 0;
+    respond = [&](const Request& request) {
+        if (is_push(request) && ++pushes == 1) {
+            extendedSettings.setGlycol(true);
+            rest_handler.force_full_config_send = true;
+        }
+        return server(request);
+    };
+    rest_handler.force_full_config_send = true;
+    run_for(10);
+    assert(pushes == 2);
+    assert(last_push()["es"]["glycol"] == true);
+}
+
+// Fermentrack stores what is pushed, so sending it again must not replace an edit made since the first try.
+static void test_edit_during_a_failed_push_is_applied() {
+    Fermentrack server;
+    boot(server);
+    run_for(40);
+    bool failed = false;
+    respond = [&](const Request& request) {
+        if (!is_push(request)) return server(request);
+        if (failed) {
+            assert(tempControl.cc.Kp == stringToFixedPoint("9.0"));
+            return server(request);
+        }
+        failed = true;
+        Reply reply;
+        reply.status = 500;
+        return reply;
+    };
+    rest_handler.force_full_config_send = true;
+    while (!failed) pass();
+    requests.clear();
+    server.cc.replace(server.cc.find("\"Kp\":7.0"), 8, "\"Kp\":9.0");
+    server.flags["updated_cc"] = true;
+    run_for(10); // Before the next status could tell the device about it
+    assert(!server.flags["updated_cc"]);
+    assert(count("PUT", "/fullconfig/") == 1);
 }
 
 // Fermentrack only shows the TFT settings if there is a TFT. run.py builds this for both types.
@@ -1115,6 +1214,10 @@ int main(int argc, char** argv) {
         TEST(test_bad_min_times_change_nothing),
         TEST(test_unchanged_min_times_keep_the_preset),
         TEST(test_glycol_mode_is_applied_and_reported),
+        TEST(test_failed_push_is_sent_again),
+        TEST(test_failed_regular_push_waits_for_the_next),
+        TEST(test_change_during_a_push_is_pushed_too),
+        TEST(test_edit_during_a_failed_push_is_applied),
         TEST(test_display_type_is_reported),
         TEST(test_other_extended_settings_are_kept),
         TEST(test_bad_extended_settings_change_nothing),
