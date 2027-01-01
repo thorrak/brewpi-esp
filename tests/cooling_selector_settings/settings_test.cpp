@@ -354,6 +354,13 @@ static void verify_changes_are_pushed() {
         assert(update(request) && !pushed()); // No change
     }
     assert(!update(R"({"glycol":true,"largeTFT":1})") && !pushed());
+    // The minimum times are saved separately, and can be changed on their own.
+    for (const char *request : {R"({"SETTINGS_CHOICE":2,"MIN_SWITCH_TIME":605})", R"({"MIN_SWITCH_TIME":606})",
+                                R"({"SETTINGS_CHOICE":1})", R"({"SETTINGS_CHOICE":0})"}) {
+        assert(update(request) && pushed());
+        assert(update(request) && !pushed()); // No change
+    }
+    assert(!update(R"({"SETTINGS_CHOICE":2,"MIN_SWITCH_TIME":-5})") && !pushed());
     for (const char *request : {R"({"glycol":true})", R"({"invertTFT":true})"}) {
         piLink.incoming = request;
         processor.processExtendedSettingsJson();

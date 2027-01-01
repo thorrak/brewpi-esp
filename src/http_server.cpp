@@ -600,9 +600,9 @@ bool processExtendedSettingsJson(const JsonDocument& json, bool triggerUpstreamU
         minTimes.storeToFilesystem();
     }
 
-    // Fermentrack sends the extended settings as a whole. Don't leave it with old ones until the next regular push, or it
-    // could undo this change.
-    if(saveSettings) rest_handler.force_full_config_send = true;
+    // Fermentrack sends the extended settings as a whole, and the minimum times as well. Don't leave it with old ones until
+    // the next regular push, or it could undo this change.
+    if(saveSettings || saveMinTimes) rest_handler.force_full_config_send = true;
     return true;
 }
 
