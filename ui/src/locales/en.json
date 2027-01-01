@@ -34,7 +34,7 @@
       "secondary_beer_temp": "@:sitewide.unused",
       "beer_heat": "@:sitewide.unused",
       "beer_cool": "@:sitewide.unused",
-      "beer_sg": "Specific Gravity,",
+      "beer_sg": "Specific Gravity",
       "beer_reserved_1": "@:sitewide.unused",
       "beer_reserved_2": "@:sitewide.unused",
       "unknown": "@:sitewide.unknown"
@@ -47,7 +47,7 @@
       "four": "@:sitewide.unused",
       "inkbird_bluetooth": "Inkbird Bluetooth",
       "tilt": "Tilt Hydrometer",
-      "tplink_switch": "TPLink Switch"
+      "tplink_switch": "TP-Link Switch"
     },
     "control_state":{
       "idle":"Idle",
@@ -138,7 +138,8 @@
       "fridge_temp_header":"Fridge Temp",
       "beer_temp_header":"Beer Temp",
       "room_temp_header":"Room Temp",
-      "control_mode_header":"Control Mode"
+      "control_mode_header":"Control Mode",
+      "control_status_header":"Control Status"
     }
   },
   "sensors":{
@@ -163,7 +164,7 @@
     "no_fridge_warning":"No fridge/chamber temperature sensor selected. No temperature control can take place.",
     "no_beer_warning":"No beer temperature sensor selected. Cannot use beer constant/profile control modes.",
     "no_beer_warning_glycol":"No beer temperature sensor selected. Glycol mode requires a beer sensor for temperature control.",
-    "no_relay_warning":"Neither a heat or cool switch/relay is selected. No temperature control can take place.",
+    "no_relay_warning":"Neither a heat nor cool switch/relay is selected. No temperature control can take place.",
     "no_heat_warning":"No heat switch/relay is selected - temperature control will be cooling only.",
     "no_cool_warning":"No cooling switch/relay is selected - temperature control will be heating only.",
     "device_type_header":"Type",
@@ -187,7 +188,7 @@
     "registration_failed_error": "Controller could not register with Fermentrack. Please verify that the hostname/port are correct, that Fermentrack is reachable, and that the username or API key is valid for the targeted Fermentrack install.",
     "successful_registration_msg": "Controller is successfully registered with Fermentrack",
     "telnet_interface_unavailable": "The telnet interface (for legacy Fermentrack/Brewpi-Remix) is disabled while registered with Fermentrack for REST control",
-    "unknown error": "An unknown error was sent by Fermentrack. This most likely means that either the controller firmware or the version of Fermentrack is out of date. Please update the controller firmware and/or Fermentrack and try again.",
+    "unknown_error": "An unknown error was sent by Fermentrack. This most likely means that either the controller firmware or the version of Fermentrack is out of date. Please update the controller firmware and/or Fermentrack and try again.",
     "hostname": "Hostname",
     "port": "Port",
     "username": "Fermentrack Username",

@@ -37,7 +37,7 @@
         </dd>
       </div>
       <div class="overflow-hidden rounded-lg bg-white px-4 py-5 shadow sm:p-6">
-        <dt class="truncate text-sm font-medium text-gray-500">Control Status</dt>
+        <dt class="truncate text-sm font-medium text-gray-500">{{ $t("dashboard.tc_dash.control_status_header") }}</dt>
         <dd class="mt-1 text-3xl font-semibold tracking-tight text-gray-900" v-if="TempControlStore.hasTempInfo">
           <span v-if="TempControlStore.controlState === 0">{{ $t("sitewide.control_state.idle") }}</span>
           <span v-else-if="TempControlStore.controlState === 1">{{ $t("sitewide.brewpi_modes.off") }}</span>
