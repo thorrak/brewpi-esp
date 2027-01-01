@@ -4,9 +4,11 @@ int main(int argc, char** argv) {
     std::filesystem::create_directory(root + "/assets");
     std::ofstream(root + "/index.html") << "web UI";
     std::ofstream(root + "/assets/app.js.gz") << "compressed asset";
-    for (const char* name : {"manifest.json", "records.bin", "finish.json", "ack.json",
-                            "boots.json", "resumed.json", "reserve.bin", "manifest.json.tmp"}) {
-        std::string file = std::string("water-test-") + name;
+    for (const char* name : {"water-test-manifest.json", "water-test-records.bin", "water-test-finish.json",
+                            "water-test-ack.json", "water-test-boots.json", "water-test-resumed.json",
+                            "water-test-reserve.bin", "water-test-manifest.json.tmp",
+                            "kasaSettings.json", "kasaSettings.json.gz", "settings.tmp"}) {
+        std::string file = name;
         std::ofstream(root + "/" + file) << "private data";
         for (const char* prefix : {"/", "//", "/./", "///./", "/assets/../", "/%2e/"}) {
             std::string uri = std::string(prefix) + file;

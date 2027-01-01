@@ -37,6 +37,10 @@ jobs:
       # The suite only needs these headers, so leave out the ESP32 platform and toolchains
       run: |
         pio pkg install -e esp32_wifi_tft --no-save -l "$(grep -m1 -o 'bblanchon/ArduinoJson.*' platformio.ini)"
+    - name: Install the mbedTLS sources
+      # tplink_klap compiles the ones that come with ESP-IDF. Use the version that the platform in platformio.ini asks for.
+      run: |
+        pio pkg install --global --no-save --tool "platformio/framework-espidf@~3.50503.0"
     - name: Run native tests
       run: python3 tests/run_native.py
 

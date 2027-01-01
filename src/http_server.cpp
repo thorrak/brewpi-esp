@@ -32,6 +32,8 @@
 #include "HttpJsonResponse.h"
 #include "OneWireScanner.h"
 #include "RuntimeHealth.h"
+#include "KasaSettings.h"
+#include "tplink/TPLinkKlapManager.h"
 #include <esp_timer.h>
 
 
@@ -436,6 +438,31 @@ bool processUpdateModeJson(const JsonDocument& json, bool triggerUpstreamUpdate)
     return true;
 }
 
+
+
+/**
+ * \brief Set (or, if both are blank, forget) the TP-Link account used to authenticate with Kasa switches
+ */
+bool processKasaSettingsJson(const JsonDocument& json, bool triggerUpstreamUpdate) {
+    if (!json[KasaSettingsKeys::username].is<const char *>() || !json[KasaSettingsKeys::password].is<const char *>()) {
+        Log.error("Error: Invalid Kasa settings.\r\n");
+        return false;
+    }
+
+    const char *username = json[KasaSettingsKeys::username].as<const char *>();
+    const char *password = json[KasaSettingsKeys::password].as<const char *>();
+
+    // An account needs both a username and a password. Sending neither forgets the stored account.
+    if (strlen(username) >= TPLINK_USERNAME_LEN || ((username[0] == '\0') != (password[0] == '\0'))) {
+        Log.error("Error: Invalid Kasa settings.\r\n");
+        return false;
+    }
+
+    kasaSettings.setCredentials(username, password);
+    kasaSettings.storeToFilesystem();
+    kasaSettings.apply();
+    return true;
+}
 
 
 bool processExtendedSettingsJson(const JsonDocument& json, bool triggerUpstreamUpdate) {
@@ -901,6 +928,18 @@ void serveUpstreamSettings(JsonDocument &doc) {
     upstreamSettings.toJson(doc);
 }
 
+// NOTE - This deliberately does not use kasaSettings.toJson(), as that includes the password hashes
+void serveKasaSettings(JsonDocument &doc) {
+#ifdef EXTERN_SENSOR_ACTUATOR_SUPPORT
+    doc[KasaSettingsKeys::supported] = true;
+#else
+    doc[KasaSettingsKeys::supported] = false;
+#endif
+    doc[KasaSettingsKeys::username] = kasaSettings.credentials.username;
+    doc[KasaSettingsKeys::hasPassword] = kasaSettings.credentials.has_password;
+    tp_link_klap.describe_devices(doc[KasaSettingsKeys::devices].to<JsonArray>());
+}
+
 void uptime(JsonDocument &doc) {
     Log.verbose("Serving uptime.\r\n");
     doc["days"] = uptimeDays();
@@ -1000,6 +1039,15 @@ static bool isPublicFilePath(const char* path) {
     // Require canonical absolute paths before checking private runtime names.
     if (!path || path[0] != '/' || strstr(path, "//") || strstr(path, "/./") ||
         endsWith(path, "/.") || strstr(path, "..") || strchr(path, '%')) {
+        return false;
+    }
+    // The Kasa settings file (see KasaSettings::filename) holds hashes of the user's TP-Link account password
+    if (strncmp(path, "/kasaSettings.json", 18) == 0) {
+        return false;
+    }
+    // Every settings file, that one included, is written here before it replaces the old one (see JSONSaveable).
+    // A power cut can leave it behind.
+    if (strncmp(path, "/settings.tmp", 13) == 0) {
         return false;
     }
     return strncmp(path, "/water-test-", 12) != 0;
@@ -1153,6 +1201,7 @@ void httpServer::setJsonPages() {
         { "/api/devices/",           get_json_handler<DeviceManager::enumerateHardware> },
         { "/api/extended/",          get_json_handler<serveExtendedSettings> },
         { "/api/upstream/",          get_json_handler<serveUpstreamSettings> },
+        { "/api/kasa/",              get_json_handler<serveKasaSettings> },
         { "/api/uptime/",            get_json_handler<uptime> },
         { "/api/heap/",              get_json_handler<heap, true> },
         { "/api/health/",            get_json_handler<health> },
@@ -1172,6 +1221,7 @@ void httpServer::setPutPages() {
         { "/api/devices/",   put_json_handler<processDeviceUpdateJson> },
         { "/api/mode/",      put_json_handler<processUpdateModeJson> },
         { "/api/extended/",  put_json_handler<processExtendedSettingsJson> },
+        { "/api/kasa/",      put_json_handler<processKasaSettingsJson> },
         { "/api/cc/",        put_json_handler<processControlConstantsJson> },
         { "/api/action/",    put_json_handler<processActionJson> },
     };

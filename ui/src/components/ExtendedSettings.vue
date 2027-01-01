@@ -279,6 +279,8 @@
             </div>
 
           </form>
+
+          <KasaSettings />
         </div>
       </div>
     </div>
@@ -295,6 +297,7 @@ import { computed, onMounted, ref } from "vue";
 import { useLoading } from "vue-loading-overlay";
 import { useControlConstantsStore } from "@/stores/ControlConstantsStore";
 import TempUnitsChangeModal from "@/components/dashboard/TempUnitsChangeModal.vue";
+import KasaSettings from "@/components/KasaSettings.vue";
 
 const minimumTimesSets = [
   { title: i18n.global.t('extended_settings.set_defaults_title'), description: i18n.global.t('extended_settings.set_defaults_desc'), value: 0 },

@@ -266,6 +266,25 @@
     "temperature_units_msg": "Change the temperature units used by the controller",
     "current_temperature_units": "Current Units"
   },
+  "kasa_settings": {
+    "header": "Kasa Account",
+    "desc": "Kasa switches running newer firmware only accept commands from apps that sign in with the TP-Link account the switch was set up with. If a switch is not detected (or is listed below as needing an account), enter that account here. Switches running older firmware do not need this.",
+    "username": "TP-Link Account Email",
+    "password": "TP-Link Account Password",
+    "password_set": "(saved - enter a new password to change)",
+    "password_desc": "The password is sent to this controller over your local network, and is not saved. Only a code derived from it (which is all the switches need) is kept.",
+    "devices_header": "Switches that require an account",
+    "status_pending": "Connecting...",
+    "status_ok": "Connected",
+    "status_auth_failed": "Account rejected - check the email and password",
+    "status_unreachable": "Not responding",
+    "status_error": "Unexpected response",
+    "status_unsupported": "Not supported ({encryption} encryption)",
+    "save": "Save Account",
+    "forget": "Forget Account",
+    "saved": "Account saved.",
+    "save_failed": "The account could not be saved. Check your connection and try again."
+  },
   "water_test": {
     "contribute": "Contribute a Chill Test",
     "intro": "Help improve our glycol simulator using your own fermenter and cooling system.",

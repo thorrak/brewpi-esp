@@ -6,6 +6,7 @@
 #include <deque>
 #include <list>
 #include <string>
+#include <strings.h>
 
 #include <ArduinoJson.h>
 #include "Config.h"
@@ -15,6 +16,7 @@
 #include "TPLinkScanner.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "mbedtls/base64.h"
 
 // unsigned long is 32 bits on the ESP32 but 64 bits here, which would hide a wrap. Every header is already
 // included, so this only changes the width of the casts in the scanner itself.
@@ -184,14 +186,17 @@ void TPLinkConnector::discover() {
         replies.emplace_back(plug->ip, plug->sysinfo());
 }
 
-std::string TPLinkConnector::receive_udp(uint32_t *udp_ip) {
+bool TPLinkConnector::receive_raw(std::string &packet, uint32_t *udp_ip, uint16_t *udp_port) {
     if(replies.empty())
-        return "";
-    const auto reply = replies.front();
+        return false;
+    *udp_ip = replies.front().first;
+    *udp_port = UDP_TPLINK_PORT;
+    packet = replies.front().second;
     replies.pop_front();
-    *udp_ip = reply.first;
-    return reply.second;
+    return true;
 }
+
+std::string TPLinkConnector::decrypt(std::string packet) { return packet; }  // The fake plugs don't encrypt
 
 void TPLinkConnector::send_payload(uint32_t host_ip, const std::string payload, bool) {
     if(host_ip == SPARE_IP) {
@@ -203,6 +208,16 @@ void TPLinkConnector::send_payload(uint32_t host_ip, const std::string payload, 
     if(payload.find("add_rule") != std::string::npos)
         refreshes.record();
 }
+
+// These plugs all answer the legacy protocol, so nothing may start a KLAP session
+void KlapSession::configure(uint32_t, uint16_t, bool) { CHECK(false); }
+void KlapSession::reset() { CHECK(false); }
+KlapSession::Result KlapSession::request(const std::string &, std::string &, const KlapCredentials &) {
+    CHECK(false);
+    return Result::UNREACHABLE;
+}
+int mbedtls_base64_encode(unsigned char *, size_t, size_t *, const unsigned char *, size_t) { CHECK(false); return -1; }
+int mbedtls_base64_decode(unsigned char *, size_t, size_t *, const unsigned char *, size_t) { CHECK(false); return -1; }
 
 int main() {
     fresh_boot();

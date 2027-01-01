@@ -1,0 +1,23 @@
+{
+    "supported": true,
+    "username": "brewer@example.com",
+    "hasPassword": true,
+    "devices": [
+        {
+            "mac": "AA:BB:CC:00:11:22",
+            "model": "EP25(US)",
+            "ip": "192.168.1.50",
+            "protocol": "SMART",
+            "encryption": "KLAP",
+            "status": "ok"
+        },
+        {
+            "mac": "AA:BB:CC:00:11:33",
+            "model": "KP125M(US)",
+            "ip": "192.168.1.51",
+            "protocol": "SMART",
+            "encryption": "TPAP",
+            "status": "unsupported"
+        }
+    ]
+}
